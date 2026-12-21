@@ -1,0 +1,2602 @@
+#![windows_subsystem = "windows"]
+mod battery;
+mod history;
+mod model;
+mod pointer;
+mod quarbor;
+mod runtime;
+mod settings;
+mod wheel;
+const AUTHOR: u32 = WM_APP + 43;
+const REMOTE: u32 = WM_APP + 42;
+mod smart;
+mod view;
+use model::*;
+use std::{
+    fs,
+    mem::{size_of, zeroed},
+    path::PathBuf,
+    ptr::null_mut as nil,
+    time::Instant,
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+    UI::{
+        Input::{KeyboardAndMouse::*, *},
+        Shell::*,
+        WindowsAndMessaging::*,
+    },
+};
+const TRAY: u32 = WM_APP + 1;
+const CMD: u32 = WM_APP + 2;
+const PULSE: usize = 51;
+fn w(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+unsafe fn alert(h: HWND, s: &str) {
+    MessageBoxW(h, w(s).as_ptr(), w("MiScenes").as_ptr(), MB_ICONINFORMATION);
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
+    if m >= 0xc000 && m == RegisterWindowMessageW(w("TaskbarCreated").as_ptr()) {
+        PostMessageW(h, WM_APP + 3, 0, 0);
+        return 0;
+    }
+    match m {
+        WM_PAINT => {
+            view::paint(h);
+            0
+        }
+        WM_SETTINGCHANGE => {
+            PostMessageW(h, WM_APP + 46, 0, 0);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_ACTIVATE => {
+            InvalidateRect(h, nil(), 0);
+            DefWindowProcW(h, m, a, b)
+        }
+        WM_CONTEXTMENU if a == h as usize && b == -1 => 0,
+        WM_MOUSEMOVE => {
+            view::hover(h, view::logical(b));
+            0
+        }
+        WM_LBUTTONUP => {
+            let id = view::hit(view::logical(b));
+            if id != 0 {
+                PostMessageW(h, CMD, id, 0);
+            }
+            0
+        }
+        WM_CLOSE => {
+            PostMessageW(h, CMD, 81, 0);
+            0
+        }
+        TRAY | WM_INPUT_DEVICE_CHANGE => {
+            PostMessageW(h, m + 4096, a, b);
+            0
+        }
+        WM_COMMAND => {
+            PostMessageW(h, CMD, a, b);
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(h, m, a, b),
+    }
+}
+unsafe fn is_remote(dev: HANDLE) -> bool {
+    let mut n = 0;
+    GetRawInputDeviceInfoW(dev, RIDI_DEVICENAME, nil(), &mut n);
+    if n == 0 || n > 8192 {
+        return false;
+    }
+    let mut buf = vec![0u16; n as usize + 1];
+    GetRawInputDeviceInfoW(dev, RIDI_DEVICENAME, buf.as_mut_ptr().cast(), &mut n) != u32::MAX
+        && remote(&String::from_utf16_lossy(&buf))
+}
+unsafe fn devices() -> Vec<usize> {
+    let mut n = 0;
+    let sz = size_of::<RAWINPUTDEVICELIST>() as u32;
+    GetRawInputDeviceList(nil(), &mut n, sz);
+    if n == 0 || n > 8192 {
+        return vec![];
+    }
+    let mut list = vec![zeroed::<RAWINPUTDEVICELIST>(); n as usize];
+    let got = GetRawInputDeviceList(list.as_mut_ptr(), &mut n, sz);
+    if got == u32::MAX {
+        return vec![];
+    }
+    list.iter()
+        .take(got as usize)
+        .filter(|d| d.dwType == RIM_TYPEKEYBOARD && is_remote(d.hDevice))
+        .map(|d| d.hDevice as usize)
+        .collect()
+}
+
+fn player_scan(action: usize) -> u16 {
+    match action {
+        4 => 0x4b,
+        5 => 0x4d,
+        10 => 0x01,
+        _ => 0,
+    }
+}
+unsafe fn player_press(action: usize) -> bool {
+    let mut key: INPUT = zeroed();
+    key.r#type = INPUT_KEYBOARD;
+    key.Anonymous.ki.wScan = player_scan(action);
+    key.Anonymous.ki.dwFlags = KEYEVENTF_SCANCODE
+        | if action == 10 {
+            0
+        } else {
+            KEYEVENTF_EXTENDEDKEY
+        };
+    if SendInput(1, &key, size_of::<INPUT>() as i32) != 1 {
+        return false;
+    }
+    // A short, bounded press gives the player time to observe key-down.
+    std::thread::sleep(std::time::Duration::from_millis(65));
+    key.Anonymous.ki.dwFlags |= KEYEVENTF_KEYUP;
+    SendInput(1, &key, size_of::<INPUT>() as i32) == 1
+        || SendInput(1, &key, size_of::<INPUT>() as i32) == 1
+}
+#[test]
+fn douyin_seek_codes() {
+    unsafe {
+        assert_eq!(
+            MapVirtualKeyW(player_scan(10) as u32, MAPVK_VSC_TO_VK_EX),
+            VK_ESCAPE as u32
+        );
+        for (a, vk) in [(4, VK_LEFT), (5, VK_RIGHT)] {
+            assert_eq!(
+                MapVirtualKeyW(0xe000 | player_scan(a) as u32, MAPVK_VSC_TO_VK_EX),
+                vk as u32
+            );
+        }
+    }
+    let mut c = Config::default();
+    c.upgrade();
+    c.direct_upgrade();
+    assert_eq!(c.scenes[0].keys[0], [20, 0, 0]);
+    assert_eq!(c.scenes[0].keys[1], [21, 0, 0]);
+    for (code, i, a) in [(0x50, 2, 4), (0x4f, 3, 5)] {
+        let key = quarbor::key(&[1, 0, 0, code, 0, 0, 0, 0, 0]).unwrap();
+        assert_eq!(c.codes[i], key);
+        assert_eq!(c.scenes[0].keys[i][0], a);
+    }
+}
+fn chat_keys(action: usize) -> &'static [u16] {
+    match action {
+        30 => &[VK_CONTROL, VK_PRIOR],
+        31 => &[VK_CONTROL, VK_NEXT],
+        32 => &[VK_CONTROL, 0x42],
+        33 => &[VK_CONTROL, VK_MENU, 0x41],
+        _ => &[],
+    }
+}
+unsafe fn chat_shortcut(action: usize, fg: HWND) -> bool {
+    send_keys(chat_keys(action), fg)
+}
+unsafe fn send_keys(keys: &[u16], fg: HWND) -> bool {
+    let n = keys.len();
+    if n == 0 || n > 4 || keys.iter().any(|k| GetAsyncKeyState(*k as i32) < 0) {
+        return false;
+    }
+    let mut sequence: [INPUT; 8] = zeroed();
+    for (i, &key) in keys.iter().chain(keys.iter().rev()).enumerate() {
+        sequence[i].r#type = INPUT_KEYBOARD;
+        sequence[i].Anonymous.ki.wVk = key;
+        sequence[i].Anonymous.ki.dwFlags = if i >= n { KEYEVENTF_KEYUP } else { 0 }
+            | if matches!(key, 33..=40 | 45 | 46 | 111) {
+                KEYEVENTF_EXTENDEDKEY
+            } else {
+                0
+            };
+    }
+    if GetForegroundWindow() != fg {
+        return false;
+    }
+    let sent = SendInput((2 * n) as _, sequence.as_ptr(), size_of::<INPUT>() as _) as usize;
+    if sent > 0 && sent < 2 * n {
+        let rest = sent.min(2 * n - sent);
+        SendInput(
+            rest as _,
+            sequence[2 * n - rest..].as_ptr(),
+            size_of::<INPUT>() as _,
+        );
+    }
+    sent == 2 * n
+}
+unsafe fn send(action: usize) -> bool {
+    if action == 24 {
+        let mut chord: [INPUT; 4] = zeroed();
+        for (i, vk) in [VK_MENU, VK_RETURN, VK_RETURN, VK_MENU]
+            .into_iter()
+            .enumerate()
+        {
+            chord[i].r#type = INPUT_KEYBOARD;
+            chord[i].Anonymous.ki.wVk = vk;
+            chord[i].Anonymous.ki.dwFlags = if i >= 2 { KEYEVENTF_KEYUP } else { 0 };
+        }
+        if GetAsyncKeyState(VK_MENU as i32) < 0 {
+            return false;
+        }
+        let sent = SendInput(4, chord.as_ptr(), size_of::<INPUT>() as i32);
+        if sent > 0 && sent < 4 {
+            SendInput(2, chord[2..].as_ptr(), size_of::<INPUT>() as i32);
+        }
+        return sent == 4;
+    }
+    let mut inp: [INPUT; 2] = zeroed();
+    let count = if matches!(action, 20 | 21) {
+        inp[0].r#type = INPUT_MOUSE;
+        inp[0].Anonymous.mi.dwFlags = MOUSEEVENTF_WHEEL;
+        inp[0].Anonymous.mi.mouseData = if action == 20 { 120 } else { (-120i32) as u32 };
+        1
+    } else {
+        let vk = VK[action];
+        if vk == 0 {
+            return true;
+        }
+        for (i, x) in inp.iter_mut().enumerate() {
+            x.r#type = INPUT_KEYBOARD;
+            x.Anonymous.ki.wVk = vk;
+            x.Anonymous.ki.dwFlags = if i == 1 { KEYEVENTF_KEYUP } else { 0 }
+                | if matches!(vk,33..=40|166..=179) {
+                    KEYEVENTF_EXTENDEDKEY
+                } else {
+                    0
+                };
+        }
+        2
+    };
+    SendInput(count, inp.as_ptr(), size_of::<INPUT>() as i32) == count
+}
+struct App {
+    scene_menu: Option<usize>,
+    picker: Option<view::Picker>,
+    player: runtime::Player,
+    page_settings: usize,
+    low_warned: bool,
+    recent: std::collections::VecDeque<String>,
+    panel_voice: bool,
+    confirm: Option<(usize, Instant)>,
+    stopping_voice: Option<usize>,
+    pending_send: bool,
+    erase_pipe: Option<std::process::ChildStdin>,
+    voice_pipe: Option<std::process::ChildStdin>,
+    power_start: Option<(Instant, usize)>,
+    chat_scroll: Option<(usize, usize)>,
+    author_busy: bool,
+    stream_pending: Option<(Instant, usize)>,
+    battery: Option<u8>,
+    settings: bool,
+    prefs: settings::Prefs,
+    autostart: Option<bool>,
+    h: HWND,
+    path: PathBuf,
+    history: history::History,
+    page: usize,
+    reconnecting: bool,
+    seen: u16,
+    key_id: usize,
+    ctx: smart::Context,
+    temporary_scene: Option<usize>,
+    last_app: String,
+    last_kind: Option<usize>,
+    blocked: bool,
+    test: bool,
+    guard: Option<RECT>,
+    raw_count: u64,
+    started_for: usize,
+    origin: [u16; 12],
+    editing: usize,
+    c: Config,
+    paused: bool,
+    learn: Option<Instant>,
+    dev: Vec<usize>,
+    direct: bool,
+    pointer: pointer::Pointer,
+    wheel: wheel::Wheel,
+    overview: bool,
+    pressed: std::collections::HashSet<u16>,
+    g: [Gesture; 12],
+    clock: Instant,
+    tip: NOTIFYICONDATAW,
+}
+impl App {
+    unsafe fn text(&self, id: i32, s: &str) {
+        if id == 18 {
+            view::status(self.h, s)
+        }
+        if id == 5 {
+            SetDlgItemTextW(self.h, 5, w(s).as_ptr());
+        }
+    }
+    unsafe fn key(&self) -> usize {
+        self.key_id
+    }
+    unsafe fn showkey(&mut self) {
+        self.learn = None;
+        view::update(self);
+    }
+    unsafe fn refresh(&mut self) {
+        self.erase_pipe.take();
+        self.stopping_voice = None;
+        self.pending_send = false;
+        self.confirm = None;
+        if !self.direct || self.paused || self.test {
+            quarbor::remote_audio::finish(false);
+            self.voice_pipe.take();
+        }
+        self.power_start = None;
+        self.player.cancel();
+        self.restore_cursor();
+        self.g = Default::default();
+        self.showkey();
+        let title = format!(
+            "MiScenes · {}{}{}",
+            if self.reconnecting {
+                "等待重连 · "
+            } else if self.pointer.active {
+                "鼠标 · "
+            } else if self.guard.is_some() {
+                "防误触 · "
+            } else if self.test {
+                "检测 · "
+            } else if !self.c.auto {
+                "固定 · "
+            } else if self.blocked {
+                "未匹配 · "
+            } else {
+                "自动 · "
+            },
+            self.c.scenes[self.c.selected].name,
+            if self.paused {
+                "（暂停）"
+            } else if self.direct {
+                " · 直连"
+            } else {
+                ""
+            }
+        );
+        SetWindowTextW(self.h, w(&title).as_ptr());
+        self.update_tip();
+    }
+    unsafe fn update_tip(&mut self) {
+        let mut buf = [0u16; 96];
+        let n = GetWindowTextW(self.h, buf.as_mut_ptr(), 96);
+        let mut title = String::from_utf16_lossy(&buf[..n as usize]);
+        if let Some(v) = self.battery {
+            title.push_str(&format!(" · 电量 {v}%"));
+        }
+        self.tip.szTip = [0; 128];
+        let title = w(&title);
+        self.tip.szTip[..title.len()].copy_from_slice(&title);
+        Shell_NotifyIconW(NIM_MODIFY, &self.tip);
+    }
+    unsafe fn commit(&mut self, new: Config) {
+        if self.c != new && self.c.valid() {
+            if let Err(e) = self
+                .c
+                .save(&self.path.with_file_name("scenes.previous.json"))
+            {
+                alert(self.h, &format!("无法备份上次配置，未更改。{e}"));
+                return;
+            }
+        }
+        match new.save(&self.path) {
+            Ok(()) => {
+                self.history.record(&self.c, &new);
+                self.page = new.selected / 10;
+                self.c = new;
+                if !self.c.auto {
+                    self.blocked = false;
+                }
+                self.ctx = Default::default();
+                self.text(18, "已保存 · Ctrl+Z 撤销，Ctrl+Y 重做");
+            }
+            Err(e) => alert(self.h, &format!("保存失败，已保留原配置。\n{e}")),
+        }
+        self.refresh()
+    }
+    unsafe fn toggle_guard(&mut self) {
+        if let Some(r) = self.guard.take() {
+            SetWindowPos(
+                self.h,
+                nil(),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOZORDER,
+            );
+            self.text(18, "已退出防误触，恢复正常映射");
+        } else {
+            let mut rect: RECT = zeroed();
+            if GetWindowRect(self.h, &mut rect) == 0 {
+                return;
+            }
+            let mut size = RECT {
+                left: 0,
+                top: 0,
+                right: view::px(414),
+                bottom: view::px(194),
+            };
+            AdjustWindowRect(&mut size, WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, 0);
+            let mut mi: MONITORINFO = zeroed();
+            mi.cbSize = size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(MonitorFromWindow(self.h, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+                return;
+            }
+            let (width, height) = (size.right - size.left, size.bottom - size.top);
+            self.guard = Some(rect);
+            self.test = false;
+            self.paused = false;
+            ShowWindow(self.h, SW_RESTORE);
+            SetWindowPos(
+                self.h,
+                nil(),
+                mi.rcWork.right - width - 20,
+                mi.rcWork.bottom - height - 20,
+                width,
+                height,
+                SWP_NOZORDER,
+            );
+            SetForegroundWindow(self.h);
+            SetFocus(self.h);
+            self.text(18, "仅在小窗处于前台时发送媒体指令");
+        }
+        self.ctx = Default::default();
+        self.refresh();
+    }
+    unsafe fn cmd(&mut self, id: usize, _notify: usize) {
+        if !matches!(id, 400..=438 | 450..=454 | 83) {
+            self.picker = None;
+        }
+        if id == 83 {
+            self.battery_update();
+            return;
+        }
+        if id == 81 {
+            self.cmd(if self.prefs.exit { 63 } else { 17 }, 0);
+            return;
+        }
+        let menu = self.scene_menu.take();
+        if id == 580 { return; }
+        if self.settings && matches!(id, 2 | 3 | 4 | 35 | 36 | 39 | 42 | 100..=139 | 141) {
+            self.settings = false;
+        }
+        let mut c = self.c.clone();
+        let i = c.selected;
+        if self.editing != 0 && !matches!(id, 30 | 31 | 5 | 21 | 22) {
+            self.cmd(30, 0);
+        }
+        if self.guard.is_some() && !matches!(id, 0 | 5 | 21 | 22 | 39 | 63) {
+            self.toggle_guard();
+        }
+        if self.pointer.active && matches!(id, 2 | 3 | 4 | 16 | 35 | 36 | 39 | 70 | 100..=139 | 141) {
+            self.pointer_mode(false);
+        }
+        match id {
+            70..=80 | 84..=99 | 300..=329 => self.preference(id),
+            44 | 45
+                if !self.pointer.active
+                    && self.guard.is_none()
+                    && !self.test
+                    && self.learn.is_none() =>
+            {
+                let redo = id == 45;
+                match self.history.restore(redo, &self.path, &mut self.c) {
+                    Ok(true) => {
+                        self.page = self.c.selected / 10;
+                        self.blocked = false;
+                        self.ctx = Default::default();
+                        self.refresh();
+                        self.text(
+                            18,
+                            if redo {
+                                "已重做并保存"
+                            } else {
+                                "已撤销并保存 · Ctrl+Y 可重做"
+                            },
+                        );
+                    }
+                    Ok(false) => self.text(
+                        18,
+                        if redo {
+                            "没有可重做的操作"
+                        } else {
+                            "没有可撤销的操作"
+                        },
+                    ),
+                    Err(e) => alert(self.h, &format!("未能保存更改，原设置已保留。\n{e}")),
+                }
+            }
+            46 | 47 => {
+                let pages = c.scenes.len().div_ceil(10);
+                self.page = (self.page + if id == 46 { pages - 1 } else { 1 }) % pages;
+                view::update(self);
+            }
+            42 => self.pointer_mode(!self.pointer.active),
+            43 if self.pointer.active => {
+                self.pointer.speed = (self.pointer.speed + 1) % 3;
+                view::update(self);
+            }
+            41 if c.scenes[i].kind == Some(0) => {
+                let keys = &mut c.scenes[i].keys;
+                let pair = [keys[0][0], keys[1][0]];
+                if !matches!(pair, [2, 3] | [20, 21]) {
+                    self.text(18, "上下键已有自定义设置，请在动作列表中修改");
+                    return;
+                }
+                let (pair, manual, hint) = match (pair, c.manual_wheel) {
+                    ([20, 21], false) => ([20, 21], true, "普通滚轮 · 将指针停在视频内"),
+                    ([20, 21], true) => ([2, 3], false, "方向键 · 按下立即切换"),
+                    _ => ([20, 21], false, "智能滚轮 · 自动定位视频区，再还原指针"),
+                };
+                keys[0][0] = pair[0];
+                keys[1][0] = pair[1];
+                c.manual_wheel = manual;
+                self.commit(c);
+                self.text(18, hint);
+            }
+            40 => {
+                self.overview = !self.overview;
+                self.showkey();
+            }
+            39 => self.toggle_guard(),
+            142 | 500..=539 => {
+                if id == 142 || id - 500 < c.scenes.len() {
+                    self.scene_menu = Some(id);
+                }
+            }
+            2 | 3 | 141 => {
+                if id != 3 && c.scenes.len() >= 40 {
+                    alert(self.h, "最多保存 40 个场景，请先删除不用的场景。");
+                    return;
+                }
+                let target = menu.and_then(|m| m.checked_sub(500)).unwrap_or(i);
+                if target >= c.scenes.len() { return; }
+                self.editing = if id == 3 { 540 + target } else { id };
+                self.text(5, if id == 3 { &c.scenes[target].name } else { "" });
+                let edit = GetDlgItem(self.h, 5);
+                ShowWindow(edit, SW_SHOW);
+                SetFocus(edit);
+                SendMessageW(edit, 0x00b1, 0, -1);
+            }
+            30 => {
+                self.editing = 0;
+                ShowWindow(GetDlgItem(self.h, 5), SW_HIDE);
+                SetFocus(self.h);
+            }
+            31 if self.editing != 0 => {
+                let id = self.editing;
+                let mut b = [0; 128];
+                let n = GetDlgItemTextW(self.h, 5, b.as_mut_ptr(), 128);
+                let name = String::from_utf16_lossy(&b[..n as usize])
+                    .trim()
+                    .to_string();
+                if name.is_empty() {
+                    alert(self.h, "请先在名称框输入新名称。");
+                    return;
+                }
+                if id >= 540 {
+                    let Some(scene) = c.scenes.get_mut(id - 540) else { return; };
+                    scene.name = name;
+                } else {
+                    c.add_scene(name, id == 2);
+                }
+                if !c.valid() {
+                    alert(self.h, "请输入不重复的名称，最多 24 个字。");
+                    return;
+                }
+                self.cmd(30, 0);
+                self.commit(c);
+            }
+            4 => {
+                let i = menu.and_then(|m| m.checked_sub(500)).unwrap_or(i);
+                if i >= c.scenes.len() { return; }
+                if c.scenes[i].kind.is_some() {
+                    alert(self.h, "内置场景不能删除。");
+                    return;
+                }
+                if !c.can_delete(i) {
+                    alert(self.h, "至少保留一个场景。");
+                    return;
+                }
+                if MessageBoxW(
+                    self.h,
+                    w(&format!("删除场景「{}」？", c.scenes[i].name)).as_ptr(),
+                    w("确认删除").as_ptr(),
+                    MB_YESNO | MB_DEFBUTTON2,
+                ) == IDYES
+                {
+                    c.remove_custom(i);
+                    self.commit(c)
+                }
+            }
+            200..=211 if self.pointer.active => match id {
+                205 => self.cmd(43, 0),
+                206 | 207 => self.pointer_mode(false),
+                _ => {
+                    self.key_id = id - 200;
+                    view::update(self)
+                }
+            },
+            200..=211 => {
+                self.overview = false;
+                self.key_id = id - 200;
+                self.showkey();
+                self.text(18, "选择右侧动作即可修改，设置自动保存");
+            }
+            10..=12 => {
+                self.learn = None;
+                self.test = false;
+                self.refresh();
+                self.picker = Some(view::Picker::new(
+                    id - 10,
+                    c.scenes[i].keys[self.key()][id - 10],
+                ));
+                self.g = Default::default();
+            }
+            454 => {
+                if let Some(p) = self.picker.as_mut() {
+                    p.preview(36);
+                }
+            }
+            453 => {
+                if let Some(p) = self.picker.filter(|p| p.pending.is_some()) {
+                    self.picker = None;
+                    c.scenes[i].keys[self.key()][p.slot] = p.pending.unwrap();
+                    self.commit(c);
+                }
+            }
+            451 => {
+                if let Some(pick) = self.picker.as_mut() {
+                    pick.pending = None;
+                    pick.recording = true;
+                    SetFocus(self.h);
+                }
+            }
+            400..=438 => {
+                if let Some(pick) = self.picker.take() {
+                    if (id == 435 && (self.key() != 7 || pick.slot != 0))
+                        || (id == 429 && (self.key() != 5 || pick.slot != 0))
+                        || id == 428 && (self.key() != 5 || pick.slot != 2)
+                    {
+                        return;
+                    }
+                    c.scenes[i].keys[self.key()][pick.slot] = id - 400;
+                    if c != self.c {
+                        self.commit(c)
+                    } else {
+                        self.refresh()
+                    }
+                }
+            }
+            450 => {
+                if let Some(p) = self.picker.as_mut().filter(|p| p.capturing()) {
+                    p.pending = None;
+                    p.recording = false;
+                } else {
+                    self.picker = None;
+                    self.refresh()
+                }
+            }
+            32 => self.menu(),
+            35 => {
+                c.auto = !c.auto;
+                self.blocked = false;
+                self.ctx = Default::default();
+                self.commit(c);
+                self.text(
+                    18,
+                    if self.c.auto {
+                        "智能模式已开 · 根据前台应用自动切换"
+                    } else {
+                        "智能模式已关 · 点击左侧场景固定按键"
+                    },
+                );
+            }
+            36 => {
+                self.test = !self.test;
+                self.raw_count = 0;
+                self.seen = 0;
+                self.ctx = Default::default();
+                self.refresh();
+                self.text(
+                    18,
+                    if self.test {
+                        "检测中 · 请逐个按键，检测期间暂停映射"
+                    } else {
+                        "检测结束"
+                    },
+                );
+            }
+            37 => {
+                let mut name = self.last_app.clone();
+                if name.is_empty() {
+                    alert(self.h, "先切换到目标应用停留一秒，再回到这里。");
+                    return;
+                }
+                if let Some(scoped) = smart::browser_rule(&name, self.last_kind) {
+                    let choice=MessageBoxW(self.h,w(&format!("只关联「{scoped}」这一类页面吗？\n选“是”仅匹配这一类，选“否”匹配整个浏览器。已有分类规则优先。")).as_ptr(),w("选择关联范围").as_ptr(),MB_YESNOCANCEL);
+                    match choice {
+                        IDYES => name = scoped,
+                        IDNO => {}
+                        _ => return,
+                    }
+                }
+                let remove = c.scenes[i].apps.contains(&name);
+                if MessageBoxW(
+                    self.h,
+                    w(&format!(
+                        "{} {} 与「{}」的关联？",
+                        if remove { "解除" } else { "建立" },
+                        name,
+                        c.scenes[i].name
+                    ))
+                    .as_ptr(),
+                    w("应用规则").as_ptr(),
+                    MB_YESNO,
+                ) == IDYES
+                {
+                    c.bind(&name);
+                    self.ctx = Default::default();
+                    self.commit(c);
+                }
+            }
+            38 => {
+                let mut lines = Vec::new();
+                for (j, s) in c.scenes.iter().enumerate() {
+                    for e in &s.apps {
+                        lines.push((j, e.clone()))
+                    }
+                }
+                if lines.is_empty() {
+                    alert(self.h, "还没有自定义规则。先打开目标程序，再返回这里关联。");
+                    return;
+                }
+                let menu = CreatePopupMenu();
+                for (n, (j, e)) in lines.iter().enumerate() {
+                    AppendMenuW(
+                        menu,
+                        0,
+                        n + 1,
+                        w(&format!("解除   {}   →   {}", e, c.scenes[*j].name)).as_ptr(),
+                    );
+                }
+                let mut pt = zeroed();
+                GetCursorPos(&mut pt);
+                let n = TrackPopupMenu(
+                    menu,
+                    TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                    pt.x,
+                    pt.y,
+                    0,
+                    self.h,
+                    nil(),
+                );
+                DestroyMenu(menu);
+                if n > 0 {
+                    let (j, e) = &lines[n as usize - 1];
+                    c.scenes[*j].apps.retain(|x| x != e);
+                    self.ctx = Default::default();
+                    self.commit(c);
+                }
+            }
+
+            33 => {
+                c.scenes[i].keys[self.key()] = [0; 3];
+                self.commit(c);
+            }
+            14 => {
+                if self.learn.is_some() {
+                    self.showkey();
+                    self.text(18, "已取消学习")
+                } else {
+                    self.learn = Some(Instant::now());
+                    self.g = Default::default();
+                    self.text(14, "取消学习");
+                    self.text(18, "请在 10 秒内按一下对应遥控器按键 · 所有场景共享键值");
+                    SetTimer(self.h, PULSE, 40, None);
+                }
+            }
+            16 => {
+                self.paused = !self.paused;
+                self.ctx = Default::default();
+                self.refresh()
+            }
+            17 => {
+                ShowWindow(self.h, SW_HIDE);
+            }
+            82 => {
+                self.cmd(21, 0);
+                if !self.settings {
+                    self.cmd(70, 0);
+                }
+            }
+            21 => {
+                ShowWindow(self.h, SW_RESTORE);
+                SetForegroundWindow(self.h);
+            }
+            22 | 63 => {
+                DestroyWindow(self.h);
+            }
+            100..=139 if id - 100 < c.scenes.len() => {
+                c.selected = id - 100;
+                c.auto = false;
+                self.commit(c)
+            }
+            _ => {}
+        }
+    }
+}
+impl App {
+    unsafe fn menu(&mut self) {
+        let m = CreatePopupMenu();
+        AppendMenuW(
+            m,
+            if self.c.auto { MF_CHECKED } else { 0 },
+            35,
+            w("智能模式 · 自动匹配前台应用").as_ptr(),
+        );
+        AppendMenuW(m, MF_SEPARATOR, 0, nil());
+        for (i, s) in self.c.scenes.iter().enumerate() {
+            AppendMenuW(
+                m,
+                if i == self.c.selected { MF_CHECKED } else { 0 },
+                100 + i,
+                w(&s.name.replace("&", "&&")).as_ptr(),
+            );
+        }
+        AppendMenuW(m, MF_SEPARATOR, 0, nil());
+        for (id, name) in [
+            (21, "打开窗口"),
+            (82, "软件设置"),
+            (
+                307,
+                if self.prefs.computer_mic {
+                    "Codex 话筒 · 电脑默认"
+                } else {
+                    "Codex 话筒 · 遥控器内置"
+                },
+            ),
+            (
+                42,
+                if self.pointer.active {
+                    "退出鼠标模式"
+                } else {
+                    "鼠标模式"
+                },
+            ),
+            (
+                39,
+                if self.guard.is_some() {
+                    "退出防误触"
+                } else {
+                    "前台防误触"
+                },
+            ),
+            (
+                36,
+                if self.test {
+                    "结束检测"
+                } else {
+                    "按键检测"
+                },
+            ),
+            (38, "管理应用关联"),
+            (
+                16,
+                if self.paused {
+                    "恢复映射"
+                } else {
+                    "暂停映射"
+                },
+            ),
+            (22, "退出"),
+        ] {
+            AppendMenuW(m, MF_STRING, id, w(name).as_ptr());
+        }
+        let mut pt = zeroed();
+        GetCursorPos(&mut pt);
+        SetForegroundWindow(self.h);
+        let id = TrackPopupMenu(
+            m,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            self.h,
+            nil(),
+        );
+        DestroyMenu(m);
+        PostMessageW(self.h, WM_NULL, 0, 0);
+        self.cmd(id as usize, 0);
+    }
+    unsafe fn sync(&mut self) {
+        if self.pointer.active {
+            return;
+        }
+        if self.guard.is_some()
+            || self.learn.is_some()
+            || self.editing != 0
+            || self.test
+            || self.paused
+        {
+            return;
+        }
+        if self.scene_menu.is_some() {
+            if GetForegroundWindow() == self.h { return; }
+            self.scene_menu = None;
+            view::update(self);
+        }
+        if self.picker.is_some() && GetForegroundWindow() != self.h {
+            self.picker = None;
+            view::update(self);
+        }
+        if self.picker.is_some_and(|p| p.capturing()) { return; }
+        let Some(ctx) = smart::foreground(self.h) else {
+            return;
+        };
+        if !ctx.exe.is_empty()
+            && !matches!(
+                ctx.exe.as_str(),
+                "explorer.exe"
+                    | "shellexperiencehost.exe"
+                    | "searchhost.exe"
+                    | "startmenuexperiencehost.exe"
+                    | "applicationframehost.exe"
+            )
+        {
+            self.last_app = ctx.exe.clone();
+            self.last_kind = ctx.kind;
+        }
+        if self.temporary_scene == Some(ctx.window) && self.c.auto && ctx==self.ctx {return;}
+        self.temporary_scene=None;
+        let target = self.c.target(&ctx);
+        let changed = ctx != self.ctx
+            || target != Some(self.c.selected) && !self.blocked
+            || target.is_none() != self.blocked;
+        if !changed {
+            return;
+        }
+        self.ctx = ctx;
+        self.blocked = target.is_none();
+        self.g = Default::default();
+        if let Some(i) = target {
+            if self.c.selected != i {
+                self.page = i / 10;
+            }
+            self.c.selected = i;
+        }
+        self.refresh();
+        if self.blocked {
+            self.text(18, "未匹配应用 · 音量键调音量，菜单键静音")
+        } else if self.c.auto {
+            self.text(
+                18,
+                &format!(
+                    "自动匹配  ·  {}   →   {}",
+                    self.ctx.exe, self.c.scenes[self.c.selected].name
+                ),
+            )
+        }
+    }
+    fn remote_allowed(&self) -> bool {
+        if self.prefs.computer_mic || !self.direct {
+            return false;
+        }
+        let exe = self.ctx.exe.as_str();
+        match fs::read_to_string(self.path.with_file_name("mic-apps.txt")) {
+            Ok(list) => list
+                .lines()
+                .any(|n| !n.is_empty() && n.eq_ignore_ascii_case(exe)),
+            Err(e) => {
+                e.kind() == std::io::ErrorKind::NotFound
+                    && matches!(exe, "codex.exe" | "chatgpt.exe")
+            }
+        }
+    }
+    unsafe fn act(&mut self, a: usize, idx: usize) {
+        let fg = GetForegroundWindow();
+        if fg.is_null() || fg as usize != self.started_for || self.test || self.paused {
+            return;
+        }
+        if self.guard.is_some() {
+            if fg == self.h && matches!(a,6..=8|15..=17) {
+                let ok = send(a);
+                self.text(
+                    18,
+                    &format!(
+                        "{}  ·  {}",
+                        if ok { "已发送" } else { "发送失败" },
+                        &action_name(a)
+                    ),
+                );
+            }
+            return;
+        }
+        if a == 26 {
+            self.pointer_mode(true);
+            return;
+        }
+        let a = smart::resolve(a, &self.ctx.exe);
+        if a < VK.len() && a != 24 && VK[a] != 0 && VK[a] == self.origin[idx] {
+            self.text(18, "该按键已有相同的系统动作，已跳过重复发送");
+            return;
+        }
+        if fg == self.h && !(self.direct && matches!(a, 6..=8)) {
+            self.text(
+                18,
+                &format!("预览 · {}（切到目标应用后生效）", &action_name(a)),
+            );
+            return;
+        }
+        if self.blocked
+            && self.c.auto
+            && !(self.direct && matches!(idx, 8..=10) && matches!(a, 6..=8))
+        {
+            return;
+        }
+
+        if self.direct
+            && self.c.auto
+            && !self.prefs.allow_edit
+            && matches!(a,1..=5|9|11..=14|22..=25|27|0x1000..=0x17ff)
+            && fg != self.h
+            && runtime::editing(fg)
+        {
+            self.g[idx] = Default::default();
+            self.text(18, "输入保护 · 已暂停可能影响文字的按键");
+            return;
+        }
+        if matches!(a, 18 | 19) {
+            if !self.c.auto {
+                self.text(18, "场景已固定，请在左栏选择其他场景");
+                return;
+            }
+            if self.ctx.window != fg as usize {return;}
+            self.c.cycle(a == 18);
+            self.temporary_scene=Some(self.ctx.window);
+            self.page=self.c.selected/10;
+            self.blocked=false;
+            self.refresh();
+            self.text(18,"临时切换 · 更换前台窗口后恢复智能匹配");
+            return;
+        }
+        if GetForegroundWindow() == self.h && !matches!(a,6..=8|15..=17) {
+            self.text(
+                18,
+                &format!("预览 · {}（请先切到目标应用）", &action_name(a)),
+            );
+            return;
+        }
+        if !matches!(a,6..=8|15..=17)
+            && [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
+                .iter()
+                .any(|&k| GetAsyncKeyState(k as i32) < 0)
+        {
+            self.text(18, "组合键保护 · 请先松开键盘修饰键");
+            return;
+        }
+        if let Some(keys) = shortcut(a) {
+            if !send_keys(&keys, fg) {
+                self.text(18, "快捷键未送达");
+            }
+            return;
+        }
+        if matches!(a, 36..=38) {
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) != 0
+                && GetAncestor(WindowFromPoint(pt), GA_ROOT) == fg
+                && GetForegroundWindow() == fg
+                && [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+                    .iter()
+                    .all(|k| GetAsyncKeyState(*k as i32) >= 0)
+            {
+                pointer::send_mouse(
+                    [
+                        MOUSEEVENTF_LEFTDOWN,
+                        MOUSEEVENTF_RIGHTDOWN,
+                        MOUSEEVENTF_MIDDLEDOWN,
+                    ][a - 36],
+                    0,
+                    0,
+                );
+            } else {
+                self.text(18, "请将指针移到前台窗口内");
+            }
+            return;
+        }
+        let douyin = self.direct && self.c.scenes[self.c.selected].kind == Some(0);
+        if matches!(a, 30..=34) {
+            if self.direct
+                && !self.author_busy
+                && matches!(self.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
+                && GetForegroundWindow() == fg
+            {
+                if !matches!(a, 30 | 31) {
+                    self.confirm = None;
+                }
+                self.restore_cursor();
+                if matches!(a, 30 | 31 | 34) {
+                    use std::os::windows::process::CommandExt;
+                    let target = fg as usize;
+                    let win = self.h as usize;
+                    let Ok(path) = std::env::current_exe() else {
+                        return;
+                    };
+                    self.author_busy = true;
+                    std::thread::spawn(move || {
+                        let status = std::process::Command::new(path.with_file_name("MiVoice.exe"))
+                            .arg(target.to_string())
+                            .arg(if a == 34 {
+                                "--toggle"
+                            } else if a == 30 {
+                                "--prev"
+                            } else {
+                                "--next"
+                            })
+                            .creation_flags(0x08000000)
+                            .status()
+                            .ok()
+                            .and_then(|x| x.code())
+                            .unwrap_or(6);
+                        PostMessageW(win as _, AUTHOR, (200 + status) as usize, target as isize);
+                    });
+                    return;
+                }
+                if chat_shortcut(a, fg) {
+                    self.text(18, &action_name(a));
+                } else {
+                    self.text(18, "未送达对话快捷键");
+                }
+            }
+            return;
+        }
+        if matches!(a, 28 | 29 | 35) {
+            let deleting = a == 35;
+            if deleting
+                && (idx != 7
+                    || self.c.scenes[self.c.selected].keys[7][0] != 35
+                    || !self.pressed.contains(&self.c.codes[7]))
+            {
+                return;
+            }
+            let sending = a == 29;
+            if sending
+                && idx == 5
+                && self.author_busy
+                && self.stopping_voice == Some(fg as usize)
+                && self.voice_pipe.is_none()
+            {
+                self.pending_send = true;
+                self.text(18, "等待听写结束后发送");
+                return;
+            }
+            if (!deleting && idx != 5)
+                || !self.direct
+                || self.author_busy
+                || !matches!(self.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
+                || self.c.scenes[self.c.selected].keys[5][2] != 28
+                || (!deleting && !sending && !self.pressed.contains(&self.c.codes[5]))
+            {
+                return;
+            }
+            if (sending || deleting)
+                && !self
+                    .confirm
+                    .is_some_and(|(win, t)| win == fg as usize && t.elapsed().as_secs() < 60)
+            {
+                self.text(18, "请先按住话筒听写");
+                return;
+            }
+            if !sending && !deleting {
+                self.confirm = None;
+            }
+            let target = fg as usize;
+            use std::os::windows::process::CommandExt;
+            self.restore_cursor();
+            let Ok(path) = std::env::current_exe() else {
+                return;
+            };
+            let remote_hold = !sending && !deleting && self.remote_allowed();
+            let Ok(mut child) = std::process::Command::new(path.with_file_name("MiVoice.exe"))
+                .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })
+                .env(
+                    "MI_LAUNCH_MS",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis()
+                        .to_string(),
+                )
+                .arg(target.to_string())
+                .arg(if deleting {
+                    if self.panel_voice {
+                        "--erase-panel"
+                    } else {
+                        "--erase"
+                    }
+                } else if sending && self.panel_voice {
+                    "--panel"
+                } else if sending {
+                    "--confirm"
+                } else if remote_hold {
+                    "--remote"
+                } else {
+                    "--hold"
+                })
+                .stdin(std::process::Stdio::piped())
+                .creation_flags(0x08000000)
+                .spawn()
+            else {
+                return;
+            };
+            self.stopping_voice = if sending || deleting {
+                None
+            } else {
+                Some(target)
+            };
+            self.pending_send = false;
+            if deleting {
+                self.erase_pipe = child.stdin.take();
+            } else {
+                if remote_hold {
+                    quarbor::remote_audio::arm(child.stdin.take().unwrap());
+                } else {
+                    self.voice_pipe = child.stdin.take();
+                }
+            }
+            self.author_busy = true;
+            let win = self.h as usize;
+            std::thread::spawn(move || {
+                let status = child.wait().ok().and_then(|s| s.code()).unwrap_or(6);
+                PostMessageW(
+                    win as _,
+                    AUTHOR,
+                    (if deleting {
+                        140
+                    } else if sending {
+                        120
+                    } else {
+                        100
+                    } + status) as usize,
+                    target as isize,
+                );
+            });
+            return;
+        }
+        if a == 27 {
+            if self.author_busy || !douyin {
+                return;
+            }
+            self.restore_cursor();
+            let target = fg as usize;
+            let win = self.h as usize;
+            self.author_busy = true;
+            self.text(18, "正在查找抖音作者…");
+            std::thread::spawn(move || {
+                use std::os::windows::process::CommandExt;
+                let result = (|| -> Option<i32> {
+                    let path = std::env::current_exe().ok()?.with_file_name("MiAuthor.exe");
+                    let mut proc = std::process::Command::new(path)
+                        .arg(target.to_string())
+                        .arg("--open")
+                        .creation_flags(0x08000000)
+                        .spawn()
+                        .ok()?;
+                    for _ in 0..100 {
+                        if let Ok(Some(status)) = proc.try_wait() {
+                            return status.code();
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(40));
+                    }
+                    let _ = proc.kill();
+                    let _ = proc.wait();
+                    None
+                })();
+                let code = result.unwrap_or(11);
+                PostMessageW(win as _, AUTHOR, code as usize, target as isize);
+            });
+            return;
+        }
+        let chat = self.direct
+            && self.c.scenes[self.c.selected].kind == Some(9)
+            && matches!(idx, 9 | 10)
+            && matches!(a, 20 | 21);
+        if douyin && self.author_busy && matches!(a, 20 | 21) {
+            return;
+        }
+        let ok = if chat || douyin && !self.c.manual_wheel && idx < 2 && matches!(a, 20 | 21) {
+            if !self.target_wheel(fg, a, chat) {
+                self.g[idx] = Default::default();
+                self.text(18, "未翻页 · 请确认前台窗口未被遮挡，且没有拖动鼠标");
+                return;
+            }
+            true
+        } else if douyin && matches!(a, 4 | 5 | 10) {
+            self.player.send(fg, a)
+        } else {
+            send(a)
+        };
+        if !ok {
+            self.text(18, "发送失败 · 请检查目标程序是否以管理员身份运行")
+        } else if douyin && matches!(a, 4 | 5 | 10 | 20 | 21) {
+            self.text(18, &format!("{} · 已发送 {}", KEYS[idx], &action_name(a)));
+        }
+    }
+    unsafe fn raw(&mut self, l: isize) {
+        let mut r: RAWINPUT = zeroed();
+        let mut n = size_of::<RAWINPUT>() as u32;
+        if GetRawInputData(
+            l as _,
+            RID_INPUT,
+            (&mut r as *mut RAWINPUT).cast(),
+            &mut n,
+            size_of::<RAWINPUTHEADER>() as u32,
+        ) == u32::MAX
+            || r.header.dwType != RIM_TYPEKEYBOARD
+            || !self.dev.contains(&(r.header.hDevice as usize))
+        {
+            return;
+        }
+        let k = r.data.keyboard;
+        let code = if k.VKey == 255 || k.VKey == 0 {
+            0x8000 | k.MakeCode | ((k.Flags & 6) << 10)
+        } else {
+            k.VKey
+        };
+        self.edge(code, k.Flags & 1 == 0, k.MakeCode);
+    }
+    unsafe fn edge(&mut self, code: u16, down: bool, scan: u16) {
+        if down || self.c.codes[..2].contains(&code) {
+            self.chat_scroll = None;
+        }
+        if !down && self.c.codes[7] == code {
+            self.erase_pipe.take();
+        }
+        if !down && self.c.codes[5] == code {
+            self.stream_pending = None;
+            quarbor::remote_audio::finish(true);
+            if let Some(mut pipe) = self.voice_pipe.take() {
+                use std::io::Write;
+                let _ = pipe.write_all(&[1]);
+            }
+        }
+        if down && self.c.codes[5] != code {
+            self.pending_send = false;
+        }
+        if down {
+            if !self.pressed.insert(code) {
+                return;
+            }
+        } else {
+            self.pressed.remove(&code);
+        }
+        if down {
+            self.raw_count += 1;
+        }
+        if GetForegroundWindow() == self.h && (self.scene_menu.is_some() || self.picker.is_some_and(|p| p.capturing())) {
+            self.power_start = None;
+            return;
+        }
+        if self.direct
+            && code == quarbor::CODES[11]
+            && self.c.codes[11] == code
+            && self.c.scenes[self.c.selected].keys[11] == [0; 3]
+            && !self.test
+            && self.learn.is_none()
+        {
+            if self.paused || self.editing != 0 || self.guard.is_some() || self.picker.is_some() {
+                self.power_start = None;
+                return;
+            }
+            if down {
+                self.sync();
+                let fg = GetForegroundWindow();
+                let codex = self.c.scenes[self.c.selected].kind == Some(9)
+                    && matches!(self.ctx.exe.as_str(), "chatgpt.exe" | "codex.exe")
+                    && fg != self.h;
+                self.power_start = Some((Instant::now(), if codex { fg as usize } else { 0 }));
+                if codex {
+                    self.text(18, "电源 · 短按静音或恢复");
+                }
+            } else if let Some((start, target)) = self.power_start.take() {
+                let ms = start.elapsed().as_millis();
+                if power_mute(ms) && target != 0 && target == GetForegroundWindow() as usize {
+                    if send(8) {
+                        self.text(18, "电源 · 已切换静音");
+                    }
+                    return;
+                }
+                if self.prefs.disable_lock || !lock_time(ms) {
+                    self.text(18, "电源 · 已取消锁屏");
+                    return;
+                }
+                self.end_drag();
+                self.stop_motion();
+                self.restore_cursor();
+                self.player.cancel();
+                if windows_sys::Win32::System::Shutdown::LockWorkStation() == 0 {
+                    self.text(18, "Windows 未接受锁屏请求");
+                }
+            } else {
+                self.text(18, "电源 · 已取消锁屏");
+            }
+            return;
+        }
+        if self.picker.is_some() {
+            if GetForegroundWindow() == self.h {
+                return;
+            }
+            self.picker = None;
+            view::update(self);
+        }
+        if self.pointer.active {
+            if let Some(i) = self.c.codes.iter().position(|&v| v == code) {
+                self.pointer_key(i, down);
+            }
+            return;
+        }
+        if self.test && self.learn.is_none() {
+            if down {
+                let idx = self.c.codes.iter().position(|&v| v == code);
+                if let Some(i) = idx {
+                    self.seen |= 1 << i;
+                    self.key_id = i;
+                }
+                self.text(
+                    18,
+                    &format!(
+                        "已检测 {}/12 · {} · 第 {} 次 · 键码 0x{:02X}",
+                        self.seen.count_ones(),
+                        idx.map(|i| KEYS[i]).unwrap_or("未绑定"),
+                        self.raw_count,
+                        if self.direct { code & 255 } else { scan }
+                    ),
+                );
+                view::update(self);
+            }
+            return;
+        }
+        if down || self.g.iter().any(|g| g.busy()) {
+            self.sync();
+        }
+        let current = GetForegroundWindow() as usize;
+        if current != self.started_for {
+            self.g = Default::default();
+            self.started_for = current;
+        }
+        if self.learn.is_some() {
+            if !down {
+                return;
+            }
+            let mut c = self.c.clone();
+            let idx = self.key();
+            self.showkey();
+            if let Some(other) = c.codes.iter().position(|&v| v == code) {
+                if other != idx {
+                    if MessageBoxW(
+                        self.h,
+                        w(&format!(
+                            "此键原为「{}」，与「{}」交换键值？",
+                            KEYS[other], KEYS[idx]
+                        ))
+                        .as_ptr(),
+                        w("校准实体按键").as_ptr(),
+                        MB_YESNO | MB_DEFBUTTON2,
+                    ) != IDYES
+                    {
+                        return;
+                    }
+                    c.codes[other] = c.codes[idx];
+                }
+            }
+            c.codes[idx] = code;
+            self.commit(c);
+            return;
+        }
+        let Some(idx) = self.c.codes.iter().position(|&x| x == code) else {
+            self.text(
+                18,
+                &format!("收到未绑定键值 0x{code:02X} · 选中实体键后点「学习按键」"),
+            );
+            return;
+        };
+        if down {
+            if self.recent.len() >= 6 {
+                self.recent.pop_back();
+            }
+            self.recent.push_front(format!(
+                "{}  ·  {}  ·  {}",
+                self.clock.elapsed().as_secs(),
+                self.c.scenes[self.c.selected].name,
+                KEYS[idx]
+            ));
+            self.text(18, &format!("最近按键 · {}   0x{code:02X}", KEYS[idx]));
+        }
+        if down && GetForegroundWindow() == self.h && self.editing == 0 {
+            self.key_id = idx;
+            view::update(self);
+        }
+        if self.paused || self.editing != 0 {
+            return;
+        }
+        if self.guard.is_some() && GetForegroundWindow() != self.h {
+            return;
+        }
+        if idx == 5
+            && self.guard.is_none()
+            && self.ctx.window == current
+            && current != self.h as usize
+            && !matches!(self.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
+            && self.remote_allowed()
+        {
+            if down && !self.author_busy {
+                self.stream_pending = Some((Instant::now(), current));
+                SetTimer(self.h, PULSE, 20, None);
+            }
+            return;
+        }
+        if self.c.auto
+            && self.blocked
+            && GetForegroundWindow() != self.h
+            && !(self.direct
+                && (matches!(idx, 8..=10)
+                    || self.c.scenes[self.c.selected].keys[idx].contains(&26)))
+        {
+            return;
+        }
+        self.origin[idx] = code;
+        let a = if self.guard.is_some() {
+            safe_keys(idx)
+        } else if self.direct
+            && self.c.auto
+            && self.blocked
+            && matches!(idx, 8..=10)
+            && GetForegroundWindow() != self.h
+        {
+            smart::direct_fallback(idx)
+        } else {
+            self.c.scenes[self.c.selected].keys[idx]
+        };
+        if self.direct && self.guard.is_none() && a == [26, 0, 0] {
+            if down {
+                self.pointer_mode(true);
+            }
+            return;
+        }
+        if self.direct && idx == 7 && a == [35, 0, 0] && self.guard.is_none() {
+            if down {
+                self.act(35, 7);
+            }
+            return;
+        }
+        if self.direct && self.guard.is_none() && smart::immediate(idx, a) {
+            if down {
+                self.act(a[0], idx);
+            }
+            return;
+        }
+        if a == [0; 3] {
+            return;
+        }
+        if idx == 5 && down && a == [29, 0, 28] {
+            self.g[idx].voice_followup = self.stopping_voice == Some(current)
+                || self
+                    .confirm
+                    .is_some_and(|(win, t)| win == current && t.elapsed().as_secs() < 60);
+        }
+        if let Some(action) = self.g[idx].input(
+            self.clock.elapsed().as_millis() as u64,
+            Some(down),
+            a,
+            self.direct && matches!(idx, 9 | 10),
+        ) {
+            self.act(action, idx)
+        }
+        SetTimer(self.h, PULSE, 30, None);
+    }
+    unsafe fn tick(&mut self) {
+        if let Some((t, target)) = self.stream_pending {
+            if self.author_busy
+                || self.paused
+                || self.test
+                || self.guard.is_some()
+                || self.pointer.active
+                || self.learn.is_some()
+                || GetForegroundWindow() as usize != target
+                || !self.pressed.contains(&self.c.codes[5])
+            {
+                self.stream_pending = None;
+            } else if t.elapsed().as_millis() >= 220 {
+                self.stream_pending = None;
+                use std::os::windows::process::CommandExt;
+                if self.remote_allowed() {
+                    if let Ok(mut child) =
+                        std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
+                            .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })
+                            .arg(target.to_string())
+                            .arg("--stream")
+                            .stdin(std::process::Stdio::piped())
+                            .creation_flags(0x08000000)
+                            .spawn()
+                    {
+                        self.author_busy = true;
+                        quarbor::remote_audio::arm(child.stdin.take().unwrap());
+                        let win = self.h as usize;
+                        std::thread::spawn(move || {
+                            let status = child.wait().ok().and_then(|s| s.code()).unwrap_or(6);
+                            PostMessageW(
+                                win as _,
+                                AUTHOR,
+                                (100 + status) as usize,
+                                target as isize,
+                            );
+                        });
+                    }
+                }
+            }
+        }
+        if self.pointer.active {
+            self.home_exit(None);
+            return;
+        }
+        if let Some(start) = self.learn {
+            if start.elapsed().as_secs() >= 10 {
+                self.showkey();
+                self.text(18, "学习已超时 · 请检查遥控器连接")
+            } else {
+                return;
+            }
+        }
+        if GetForegroundWindow() as usize != self.started_for {
+            self.g = Default::default();
+        }
+        let t = self.clock.elapsed().as_millis() as u64;
+        for i in 0..12 {
+            // Wait for the previous sidebar move without accumulating repeats.
+            if self.author_busy && matches!(self.c.scenes[self.c.selected].keys[i], [30 | 31, 0, 0])
+            {
+                continue;
+            }
+            if let Some(a) = self.g[i].input(
+                t,
+                None,
+                if self.guard.is_some() {
+                    safe_keys(i)
+                } else if self.direct
+                    && self.c.auto
+                    && self.blocked
+                    && matches!(i, 8..=10)
+                    && GetForegroundWindow() != self.h
+                {
+                    smart::direct_fallback(i)
+                } else {
+                    self.c.scenes[self.c.selected].keys[i]
+                },
+                self.direct && matches!(i, 9 | 10),
+            ) {
+                if matches!(a, 30 | 31)
+                    && self.direct
+                    && !self.paused
+                    && !self.test
+                    && !self.blocked
+                    && matches!(self.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
+                    && self.started_for == GetForegroundWindow() as usize
+                {
+                    if self.chat_scroll == Some((self.started_for, a)) {
+                        self.target_wheel(GetForegroundWindow(), a - 10, true);
+                        continue;
+                    }
+                    let title = w(&format!("MiScenes Selection {}", self.started_for));
+                    let ring = FindWindowW(nil(), title.as_ptr());
+                    if !ring.is_null()
+                        && PostMessageW(ring, WM_APP + 81, a, self.started_for as isize) != 0
+                    {
+                        continue;
+                    }
+                }
+                self.act(a, i);
+            }
+        }
+        if self.stream_pending.is_none() && self.g.iter().all(|x| !x.busy()) {
+            KillTimer(self.h, PULSE);
+        }
+    }
+}
+fn power_mute(ms: u128) -> bool {
+    ms < 600
+}
+fn lock_time(ms: u128) -> bool {
+    (1500..=6000).contains(&ms)
+}
+#[test]
+fn power_threshold() {
+    assert!(power_mute(250));
+    assert!(!power_mute(600));
+    assert!(!power_mute(1500));
+    for t in [0, 100, 1499, 6001] {
+        assert!(!lock_time(t));
+    }
+    assert!(lock_time(1500));
+    assert!(lock_time(2000));
+}
+fn main() {
+    use std::os::windows::process::CommandExt;
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe.with_file_name("MiVoice.exe"))
+            .arg("--recover")
+            .creation_flags(0x08000000)
+            .spawn();
+    }
+    unsafe {
+        use windows_sys::Win32::UI::HiDpi::*;
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        view::set_dpi(GetDpiForSystem());
+        let inst = GetModuleHandleW(nil());
+        let mutex = CreateMutexW(nil(), 0, w("Local\\MiScenes_2717_32B8_v1").as_ptr());
+        let already = GetLastError() == ERROR_ALREADY_EXISTS;
+        let cls = w("MiScenesRust_2717");
+        if mutex.is_null() || already {
+            let old = FindWindowW(cls.as_ptr(), nil());
+            if !old.is_null() && !std::env::args().any(|a| a == "--login") {
+                ShowWindow(old, SW_RESTORE);
+                SetForegroundWindow(old);
+            }
+            return;
+        }
+        let path = std::env::current_exe()
+            .unwrap()
+            .with_file_name("scenes.json");
+        let remote = path.with_file_name("remote.json");
+        let use_q = remote.is_file();
+        if !use_q && path.with_file_name("require-binding").exists() {
+            alert(
+                nil(),
+                "请先在 Windows 蓝牙中配对，再运行安装包根目录的「BindRemote.exe」。",
+            );
+            return;
+        }
+        let mut c = if path.exists() {
+            match fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Config>(&bytes).ok())
+                .filter(Config::valid)
+            {
+                Some(c) => c,
+                None => {
+                    let Ok(old) =
+                        settings::read_scenes(&path.with_file_name("scenes.previous.json"))
+                    else {
+                        alert(nil(), "场景配置和备份均不可用，已保留文件。");
+                        return;
+                    };
+                    if MessageBoxW(
+                        nil(),
+                        w("当前配置不可用。是否保留故障文件并恢复上一次配置？").as_ptr(),
+                        w("恢复场景").as_ptr(),
+                        MB_YESNO | MB_DEFBUTTON2,
+                    ) != IDYES
+                    {
+                        return;
+                    }
+                    let saved = path.with_extension(format!(
+                        "invalid-{}.json",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis()
+                    ));
+                    if fs::copy(&path, saved).is_err() || old.save(&path).is_err() {
+                        alert(nil(), "无法完成恢复。");
+                        return;
+                    }
+                    old
+                }
+            }
+        } else {
+            let c = Config::default();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+            c
+        };
+        if !c.smart_ready {
+            let back = path.with_extension("before-smart.json");
+            if !back.exists() && fs::copy(&path, &back).is_err() {
+                alert(nil(), "无法备份配置，升级已取消");
+                return;
+            }
+            c.upgrade();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if !c.fullscreen_added {
+            if c.scenes.len() < 40 && !c.scenes.iter().any(|s| s.name == "视频全屏") {
+                c.scenes.push(Config::fullscreen());
+            }
+            c.fullscreen_added = true;
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if !c.calibrated {
+            let backup = path.with_extension("before-calibration.json");
+            if !backup.exists() && fs::copy(&path, &backup).is_err() {
+                alert(nil(), "无法备份按键配置");
+                return;
+            }
+            c.calibrate();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.direct_ready {
+            let backup = path.with_extension("before-04.json");
+            if !backup.exists() && fs::copy(&path, &backup).is_err() {
+                alert(nil(), "配置备份失败");
+                return;
+            }
+            c.direct_upgrade();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.pointer_ready {
+            let backup = path.with_extension("before-pointer.json");
+            if !backup.exists() && fs::copy(&path, &backup).is_err() {
+                alert(nil(), "备份场景失败");
+                return;
+            }
+            c.upgrade_pointer();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.author_menu_ready {
+            c.upgrade_author();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.chat_ready {
+            let backup = path.with_extension("before-chat.json");
+            if !backup.exists() && fs::copy(&path, &backup).is_err() {
+                alert(nil(), "备份失败");
+                return;
+            }
+            c.add_chat();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.folder_nav {
+            if let Some(scene) = c.scenes.iter_mut().find(|s| s.kind == Some(9)) {
+                if scene.keys[4] == [0; 3] {
+                    scene.keys[4] = [34, 0, 0];
+                }
+            }
+            c.folder_nav = true;
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.chat_nav {
+            c.upgrade_navigation();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.chat_play_ready {
+            c.upgrade_chat_play();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.chat_media_ready {
+            c.upgrade_chat_media();
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.erase_voice_ready {
+            if let Some(scene) = c.scenes.iter_mut().find(|s| s.kind == Some(9)) {
+                if scene.keys[7] == [0; 3] {
+                    scene.keys[7] = [35, 0, 0];
+                }
+            }
+            c.erase_voice_ready = true;
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        if use_q && !c.confirm_voice_ready {
+            if let Some(scene) = c.scenes.iter_mut().find(|s| s.kind == Some(9)) {
+                if matches!(scene.keys[5], [0, 0, 0] | [28, 0, 0] | [0, 0, 28]) {
+                    scene.keys[5] = [29, 0, 28];
+                }
+            }
+            c.confirm_voice_ready = true;
+            if let Err(e) = c.save(&path) {
+                alert(nil(), &e.to_string());
+                return;
+            }
+        }
+        let prefs =
+            settings::Prefs::load(&path.with_file_name("settings.json")).unwrap_or_else(|e| {
+                alert(nil(), &format!("读取设置失败，已使用默认值。{e}"));
+                Default::default()
+            });
+        view::osd::set_duration(prefs.duration);
+        let icon = scene_icon(GetSystemMetrics(SM_CXICON));
+        let small_icon = scene_icon(GetSystemMetrics(SM_CXSMICON));
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: inst,
+            lpszClassName: cls.as_ptr(),
+            hCursor: LoadCursorW(nil(), IDC_ARROW),
+            hbrBackground: (COLOR_BTNFACE + 1) as _,
+            hIcon: icon,
+            ..zeroed()
+        };
+        RegisterClassW(&wc);
+        let style = WS_CLIPCHILDREN | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let mut rect = RECT {
+            left: 0,
+            right: view::px(906),
+            top: 0,
+            bottom: view::px(568),
+        };
+        AdjustWindowRect(&mut rect, style, 0);
+        let h = CreateWindowExW(
+            0,
+            cls.as_ptr(),
+            w("MiScenes").as_ptr(),
+            style,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            nil(),
+            nil(),
+            inst,
+            nil(),
+        );
+        if h.is_null() {
+            alert(nil(), "无法创建窗口");
+            return;
+        }
+        SendMessageW(h, WM_SETICON, ICON_SMALL as usize, small_icon as isize);
+        view::edit(h);
+        let rid = RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: 6,
+            dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
+            hwndTarget: h,
+        };
+        if !use_q && RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) == 0 {
+            alert(h, "注册设备通知失败");
+            return;
+        }
+        let tip = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: h,
+            uID: 1,
+            uFlags: NIF_MESSAGE | NIF_TIP | NIF_ICON,
+            uCallbackMessage: TRAY,
+            hIcon: small_icon,
+            ..zeroed()
+        };
+        if use_q && !path.with_file_name("scenes.previous.json").exists() {
+            let _ = c.save(&path.with_file_name("scenes.previous.json"));
+        }
+        let mut app = App {
+            scene_menu: None,
+            picker: None,
+            player: runtime::Player::new(h),
+            page_settings: 0,
+            low_warned: false,
+            recent: Default::default(),
+            panel_voice: false,
+            confirm: None,
+            stopping_voice: None,
+            pending_send: false,
+            erase_pipe: None,
+            voice_pipe: None,
+            power_start: None,
+            chat_scroll: None,
+            author_busy: false,
+            stream_pending: None,
+            battery: None,
+            settings: false,
+            prefs,
+            autostart: None,
+            h,
+            path,
+            key_id: 4,
+            history: Default::default(),
+            page: c.selected / 10,
+            reconnecting: false,
+            seen: 0,
+            ctx: Default::default(),
+            temporary_scene: None,
+            last_app: String::new(),
+            last_kind: None,
+            blocked: false,
+            test: false,
+            guard: None,
+            raw_count: 0,
+            started_for: 0,
+            origin: [0; 12],
+            editing: 0,
+            c,
+            paused: false,
+            learn: None,
+            dev: if use_q { vec![] } else { devices() },
+            direct: false,
+            pointer: Default::default(),
+            wheel: Default::default(),
+            overview: false,
+            clock: Instant::now(),
+            tip,
+            pressed: Default::default(),
+            g: Default::default(),
+        };
+        app.pointer.speed = app.prefs.speed;
+        app.prefs.apply();
+        view::chrome(h);
+        if use_q {
+            let hwnd = h as usize;
+            std::thread::spawn(move || {
+                quarbor::listen(remote, |k, d| PostMessageW(hwnd as _, REMOTE, k, d) != 0)
+            });
+        }
+        let restart = WM_APP + 3;
+        if Shell_NotifyIconW(NIM_ADD, &app.tip) == 0 {
+            alert(h, "托盘图标创建失败，请重新启动。");
+            return;
+        }
+        let watch = runtime::Watch::install(h);
+        SetTimer(h, 52, watch.interval(), None);
+        if use_q {
+            SetTimer(h, 58, 60000, None);
+        }
+        app.refresh();
+        app.text(
+            18,
+            if use_q {
+                "正在连接小米遥控器 · Quarbor"
+            } else {
+                "普通模式保留系统原键 · 点防误触使用前台媒体小窗"
+            },
+        );
+        if !app.prefs.tray {
+            ShowWindow(h, SW_SHOW);
+        }
+        if std::env::args().any(|a| a == "--safe") {
+            app.toggle_guard();
+        }
+        let mut msg: MSG = zeroed();
+        while GetMessageW(&mut msg, nil(), 0, 0) > 0 {
+            if msg.hwnd == h && msg.message == WM_KILLFOCUS && app.picker.is_some_and(|p| p.capturing()) {
+                app.cmd(450, 0);
+                view::update(&app);
+            }
+            if msg.hwnd == h && GetForegroundWindow() == h && app.picker.is_some_and(|p| p.recording)
+                && matches!(msg.message, WM_MOUSEWHEEL | WM_MBUTTONUP | WM_RBUTTONUP) {
+                let mut pt = POINT { x:0, y:0 };
+                GetCursorPos(&mut pt);
+                ScreenToClient(h, &mut pt);
+                if view::hit(view::logical((pt.x & 65535) as isize | ((pt.y as isize) << 16))) == 454 {
+                    let action = match msg.message {
+                        WM_RBUTTONUP => 37, WM_MBUTTONUP => 38,
+                        _ if (msg.wParam >> 16) as i16 > 0 => 20,
+                        _ => 21,
+                    };
+                    app.picker.as_mut().unwrap().preview(action);
+                    view::update(&app);
+                }
+                continue;
+            }
+            if msg.hwnd == h
+                && GetForegroundWindow() == h
+                && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
+                && app.picker.is_some_and(|p| p.recording)
+            {
+                if msg.lParam & (1 << 30) != 0 {
+                    continue;
+                }
+                let mut a = 0x1000 | msg.wParam;
+                for (k, mask) in [(VK_CONTROL, 256), (VK_MENU, 512), (VK_SHIFT, 1024)] {
+                    if GetKeyState(k as i32) < 0 {
+                        a |= mask;
+                    }
+                }
+                if msg.wParam == 27 {
+                    app.cmd(450, 0);
+                } else if shortcut(a).is_some()
+                    && GetKeyState(VK_LWIN as i32) >= 0
+                    && GetKeyState(VK_RWIN as i32) >= 0
+                {
+                    app.picker.as_mut().unwrap().preview(a);
+                }
+                view::update(&app);
+                continue;
+            }
+            if msg.hwnd == h && msg.message == WM_KEYDOWN && app.picker.is_some() {
+                let key = msg.wParam;
+                if app.picker.is_some_and(|p| p.pending.is_some()) {
+                    if key == 27 { app.cmd(450, 0); }
+                    else if key == 13 && msg.lParam & (1 << 30) == 0 { app.cmd(453, 0); }
+                    view::update(&app);
+                    continue;
+                }
+                match key {
+                    27 => app.cmd(450, 0),
+                    13 | 32 => {
+                        let action = app.picker.unwrap().action;
+                        app.cmd(400 + action, 0);
+                    }
+                    37..=40 => app.picker.as_mut().unwrap().navigate(key),
+                    _ => {}
+                }
+                view::update(&app);
+                continue;
+            }
+            if msg.hwnd == h && app.settings && msg.message == WM_KEYDOWN && msg.wParam == 27 {
+                app.cmd(70, 0);
+                continue;
+            }
+            if msg.hwnd == h
+                && !app.settings
+                && app.editing == 0
+                && app.guard.is_none()
+                && !app.pointer.active
+                && msg.message == WM_KEYDOWN
+                && GetKeyState(VK_CONTROL as i32) < 0
+                && matches!(msg.wParam, 89 | 90)
+            {
+                if msg.lParam & (1 << 30) == 0 {
+                    app.cmd(
+                        if msg.wParam == 90 && GetKeyState(VK_SHIFT as i32) >= 0 {
+                            44
+                        } else {
+                            45
+                        },
+                        0,
+                    );
+                }
+                continue;
+            }
+            if app.scene_menu.is_some() && msg.message == WM_KEYDOWN {
+                app.cmd(580, 0);
+                view::update(&app);
+                continue;
+            }
+            if app.editing != 0 && msg.message == WM_KEYDOWN && matches!(msg.wParam, 13 | 27) {
+                app.cmd(if msg.wParam == 13 { 31 } else { 30 }, 0);
+                view::update(&app);
+                continue;
+            }
+            if msg.hwnd == h {
+                match msg.message {
+                    v if v == WM_APP + 46 => {
+                        view::set_theme(app.prefs.theme);
+                        view::chrome(h);
+                        view::update(&app);
+                        continue;
+                    }
+                    runtime::CHANGED => {
+                        runtime::ack();
+                        app.sync();
+                        continue;
+                    }
+                    runtime::FAILED => {
+                        app.text(18, "播放器按键发送失败");
+                        continue;
+                    }
+                    AUTHOR => {
+                        app.author_busy = false;
+                        if matches!(msg.wParam, 221 | 222) {
+                            let action = msg.wParam - 191;
+                            let fg = GetForegroundWindow();
+                            if fg as isize == msg.lParam
+                                && fg as usize == app.started_for
+                                && app.direct
+                                && !app.paused
+                                && !app.test
+                                && !app.pointer.active
+                                && app.guard.is_none()
+                                && matches!(app.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
+                            {
+                                if app.pressed.contains(&app.c.codes[action - 30]) {
+                                    app.chat_scroll = Some((fg as usize, action));
+                                }
+                                app.target_wheel(fg, action - 10, true);
+                            }
+                            continue;
+                        }
+                        let queued = std::mem::take(&mut app.pending_send)
+                            && app.stopping_voice == Some(msg.lParam as usize);
+                        app.stopping_voice = None;
+                        if (100..200).contains(&msg.wParam) {
+                            app.erase_pipe.take();
+                            quarbor::remote_audio::finish(false);
+                            app.voice_pipe.take();
+                            if matches!(msg.wParam, 100 | 110)
+                                && GetForegroundWindow() as isize == msg.lParam
+                                && app.direct
+                                && !app.paused
+                            {
+                                app.panel_voice = msg.wParam == 110;
+                                app.confirm = Some((msg.lParam as usize, Instant::now()));
+                            } else if msg.wParam != 128 && !(140..=150).contains(&msg.wParam) {
+                                app.confirm = None;
+                            }
+                        }
+                        if queued && matches!(msg.wParam, 100 | 110) && app.confirm.is_some() {
+                            app.act(29, 5);
+                        }
+                        app.text(
+                            18,
+                            match msg.wParam {
+                                100 | 110 if queued && app.author_busy => "等待文字就绪，最多 5 秒",
+                                200 => "已选择相邻对话",
+                                218 => "已打开左栏入口",
+                                215 => "请先用方向键定位项目或入口",
+                                216 => "项目状态已切换",
+                                217 => "左栏已定位 · 按确定打开或折叠",
+                                212 => "请展开左栏，确保当前对话可见",
+                                213 => "已到可见对话列表边界",
+                                223 => "问题选项已定位 · 按确定选择",
+                                224 => "已确认选项",
+                                225 => "请先上下选择，或检查当前问题",
+                                201..=220 => "对话列表变化，已取消切换",
+                                100 | 110 => "已停止听写，核对后短按话筒发送",
+                                140 => "已执行退格",
+                                141..=150 => "未删除，请确认仍在原听写框",
+                                120 => "已点击发送",
+                                124 => "对话已变化，取消发送",
+                                121..=130 => "未发送，请确认文字已出现且可发送",
+                                111 => "遥控器音频不可用 · 检查 VB-CABLE 和解码器",
+                                112 => "未收到遥控器音频 · 请重新按住话筒",
+                                113 => "请检查系统默认麦克风是否恢复",
+                                114 => "已结束遥控器收音，已恢复原输入",
+                                109 => "已结束听写",
+                                107 => "请检查 Codex 是否仍在听写",
+                                102 => "请保持 Codex 在前台",
+                                101..=111 => "没有找到唯一可用的 Codex 麦克风",
+                                0 => "已点击作者名",
+                                2 | 3 | 5 => "请切到抖音网页版",
+                                8 | 9 => "位置变化，已取消点击",
+                                11 => "作者识别超时或组件缺失",
+                                _ => "未找到唯一作者名，请显示视频信息后重试",
+                            },
+                        );
+                        view::update(&app);
+                        continue;
+                    }
+                    REMOTE if use_q => {
+                        if msg.wParam == 0 {
+                            app.direct = msg.lParam == 1;
+                            app.reconnecting = !app.direct;
+                            app.battery_update();
+                            if !app.direct {
+                                app.restore_cursor();
+                            }
+                            if !app.direct && app.pointer.active {
+                                app.pointer_mode(false);
+                            }
+                            app.refresh();
+                            app.pressed.clear();
+                            app.g = Default::default();
+                            app.text(
+                                18,
+                                if app.direct {
+                                    "已连接 · 点键位总览查看操作，长按音量键连续调节"
+                                } else {
+                                    "正在重连 · 请唤醒遥控器，并关闭其他占用驱动的程序"
+                                },
+                            );
+                            view::update(&app);
+                        } else if app.direct && msg.wParam <= 511 {
+                            app.edge(
+                                msg.wParam as u16,
+                                msg.lParam == 1,
+                                (msg.wParam & 255) as u16,
+                            );
+                        }
+                    }
+                    WM_INPUT if !use_q => app.raw(msg.lParam),
+                    v if v == WM_INPUT_DEVICE_CHANGE + 4096 => {
+                        if use_q {
+                            continue;
+                        }
+                        let dev = devices();
+                        if dev != app.dev {
+                            app.pressed.clear();
+                            app.dev = dev;
+                            app.refresh();
+                        }
+                    }
+                    CMD => {
+                        app.cmd(msg.wParam & 65535, msg.wParam >> 16);
+                        view::update(&app)
+                    }
+                    WM_TIMER if msg.wParam == wheel::DISPATCH => {
+                        if !app.flush_wheel() {
+                            app.text(18, "指针或窗口已改变，本次滚动已取消");
+                        }
+                    }
+                    WM_TIMER if msg.wParam == wheel::RESTORE => app.restore_cursor(),
+                    WM_TIMER if msg.wParam == pointer::DRAG_TIMEOUT => app.end_drag(),
+                    WM_TIMER if msg.wParam == pointer::HOLD => app.pointer_hold(None),
+                    WM_TIMER if msg.wParam == pointer::TIMER => app.move_tick(),
+                    WM_TIMER if msg.wParam == PULSE => app.tick(),
+                    WM_TIMER if msg.wParam == 58 => app.battery_update(),
+                    WM_TIMER if msg.wParam == 52 => app.sync(),
+                    v if v == TRAY + 4096 => match msg.lParam as u32 {
+                        WM_LBUTTONUP => app.cmd(21, 0),
+                        WM_RBUTTONUP => {
+                            app.menu();
+                            view::update(&app)
+                        }
+                        _ => {}
+                    },
+                    v if v == restart => {
+                        Shell_NotifyIconW(NIM_ADD, &app.tip);
+                    }
+                    _ => {}
+                }
+            }
+            if msg.message == WM_KEYDOWN && msg.wParam == 9 && IsDialogMessageW(h, &msg) != 0 {
+                continue;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        app.end_drag();
+        app.restore_cursor();
+        Shell_NotifyIconW(NIM_DELETE, &app.tip);
+        CloseHandle(mutex);
+    }
+}
+unsafe fn scene_icon(size: i32) -> HICON {
+    LoadImageW(
+        GetModuleHandleW(nil()),
+        101usize as _,
+        IMAGE_ICON,
+        size,
+        size,
+        LR_SHARED,
+    ) as HICON
+}
+#[cfg(test)]
+#[test]
+fn device_types() {
+    unsafe {
+        let mut n = 0;
+        let sz = size_of::<RAWINPUTDEVICELIST>() as u32;
+        GetRawInputDeviceList(nil(), &mut n, sz);
+        let mut list = vec![zeroed::<RAWINPUTDEVICELIST>(); n as usize];
+        let got = GetRawInputDeviceList(list.as_mut_ptr(), &mut n, sz);
+        for d in list.iter().take(got as usize) {
+            let mut inf: RID_DEVICE_INFO = zeroed();
+            let mut z = size_of::<RID_DEVICE_INFO>() as u32;
+            inf.cbSize = z;
+            if GetRawInputDeviceInfoW(
+                d.hDevice,
+                RIDI_DEVICEINFO,
+                (&mut inf as *mut RID_DEVICE_INFO).cast(),
+                &mut z,
+            ) == u32::MAX
+            {
+                continue;
+            }
+            if is_remote(d.hDevice)
+                || (inf.dwType == RIM_TYPEHID && inf.Anonymous.hid.dwVendorId == 0x2717)
+            {
+                println!("Matched remote type={}", inf.dwType);
+                if inf.dwType == RIM_TYPEHID {
+                    println!(
+                        "Usage {} {}",
+                        inf.Anonymous.hid.usUsagePage, inf.Anonymous.hid.usUsage
+                    )
+                }
+            }
+        }
+    }
+}
+#[test]
+fn parser_diagnostic() {
+    unsafe {
+        use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
+        for dev in devices() {
+            use windows_sys::Win32::Storage::FileSystem::*;
+            let mut path = [0; 1024];
+            let mut n = 1024;
+            if GetRawInputDeviceInfoW(
+                dev as HANDLE,
+                RIDI_DEVICENAME,
+                path.as_mut_ptr().cast(),
+                &mut n,
+            ) == u32::MAX
+            {
+                continue;
+            }
+            let h = CreateFileW(
+                path.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                nil(),
+                OPEN_EXISTING,
+                0,
+                nil(),
+            );
+            if h == INVALID_HANDLE_VALUE {
+                println!("no metadata {}", GetLastError());
+                continue;
+            }
+            let mut d = 0;
+            let ok = HidD_GetPreparsedData(h, &mut d);
+            CloseHandle(h);
+            if ok == 0 {
+                continue;
+            }
+            let mut c: HIDP_CAPS = zeroed();
+            if HidP_GetCaps(d, &mut c) < 0 {
+                continue;
+            }
+            println!(
+                "page={} usage={} input_bytes={}",
+                c.UsagePage, c.Usage, c.InputReportByteLength
+            );
+            let mut count = c.NumberInputButtonCaps;
+            let mut buttons = vec![zeroed::<HIDP_BUTTON_CAPS>(); count as usize];
+            if HidP_GetButtonCaps(HidP_Input, buttons.as_mut_ptr(), &mut count, d) >= 0 {
+                for b in &buttons {
+                    if b.IsRange != 0 {
+                        println!(
+                            "report {:x} page {} range {:x}..{:x}",
+                            b.ReportID,
+                            b.UsagePage,
+                            b.Anonymous.Range.UsageMin,
+                            b.Anonymous.Range.UsageMax
+                        );
+                    } else if b.UsagePage == 12
+                        && matches!(b.Anonymous.NotRange.Usage, 0xe9 | 0xea | 0x224)
+                    {
+                        println!(
+                            "report {:x} consumer {:x}",
+                            b.ReportID, b.Anonymous.NotRange.Usage
+                        );
+                    }
+                }
+            }
+            for input in [
+                0x28, 0x4f, 0x50, 0x51, 0x52, 0x3e, 0x4a, 0x65, 0x66, 0x80, 0x81, 0xf1,
+            ] {
+                let mut rep = vec![0u8; c.InputReportByteLength as usize];
+                if rep.len() < 4 {
+                    continue;
+                }
+                rep[0] = 1;
+                rep[3] = input;
+                let mut parsed = [0u16; 64];
+                let mut len = 64;
+                let status = HidP_GetUsages(
+                    HidP_Input,
+                    7,
+                    0,
+                    parsed.as_mut_ptr(),
+                    &mut len,
+                    d,
+                    rep.as_mut_ptr(),
+                    rep.len() as u32,
+                );
+                if status >= 0 {
+                    println!("synthetic {:x} -> {:x?}", input, &parsed[..len as usize]);
+                }
+            }
+            for bit in 0..24 {
+                let mut rep = vec![0u8; c.InputReportByteLength as usize];
+                if rep.len() < 4 {
+                    continue;
+                }
+                rep[0] = 0xf1;
+                rep[1 + bit / 8] = 1 << (bit % 8);
+                let mut parsed = [0u16; 64];
+                let mut len = 64;
+                let status = HidP_GetUsages(
+                    HidP_Input,
+                    12,
+                    0,
+                    parsed.as_mut_ptr(),
+                    &mut len,
+                    d,
+                    rep.as_mut_ptr(),
+                    rep.len() as u32,
+                );
+                if status >= 0 && len == 1 {
+                    println!("F1 bit {} -> {:04x}", bit, parsed[0]);
+                }
+            }
+            // Compare synthetic reports only. No device writes or input injection.
+            if c.InputReportByteLength == 9 {
+                let decode = |mut report: [u8; 9]| {
+                    let mut usages = [0u16; 64];
+                    let mut count = 64;
+                    let status = HidP_GetUsages(
+                        HidP_Input,
+                        7,
+                        0,
+                        usages.as_mut_ptr(),
+                        &mut count,
+                        d,
+                        report.as_mut_ptr(),
+                        9,
+                    );
+                    (status >= 0).then(|| usages[..count as usize].to_vec())
+                };
+                let blank = [1, 0, 0, 0, 0, 0, 0, 0, 0];
+                println!("release {:?}", decode(blank));
+                for target in 0x68u16..=0x73 {
+                    let mut direct = blank;
+                    direct[3] = target as u8;
+                    let mut encoded = blank;
+                    let mut usage = target;
+                    let mut n = 1;
+                    let status = HidP_SetUsages(
+                        HidP_Input,
+                        7,
+                        0,
+                        &mut usage,
+                        &mut n,
+                        d,
+                        encoded.as_mut_ptr(),
+                        9,
+                    );
+                    let candidate = (0x28..=0xfe).find(|&key| {
+                        let mut report = blank;
+                        report[3] = key;
+                        decode(report).as_deref() == Some(&[target][..])
+                    });
+                    println!(
+                        "F{} direct {:02x} -> {:x?}, Set {:x} {:02x?} -> {:x?}, candidate {:x?}",
+                        target - 0x68 + 13,
+                        target,
+                        decode(direct),
+                        status,
+                        encoded,
+                        decode(encoded),
+                        candidate
+                    );
+                }
+            }
+            HidD_FreePreparsedData(d);
+        }
+    }
+}

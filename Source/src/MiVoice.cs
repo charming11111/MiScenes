@@ -1,0 +1,691 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+using System.Runtime.InteropServices;
+using System.Windows.Automation;
+using A=System.Windows.Automation.AutomationElement;
+class MiVoice {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    static bool Match(string n,bool stop){
+        string label=(n??"").Trim().ToLowerInvariant();
+        return stop ? label=="停止听写"||label=="stop dictation"||label=="stop dictating" :
+          label=="听写"||label=="dictate"||label=="start dictation";
+    }
+    static bool Submit(string n,bool panel){
+        return n=="发送"||n=="Send"||n=="Send message"||n=="发送消息"||(!panel&&(n=="引导"||n=="Steer"));
+    }
+    static bool ThreadRow(string c){
+        return c.Contains("sidebar-item")&&c.Contains("app-action-sidebar-thread-selected")&&!c.Contains("folder-row");
+    }
+    static bool Entry(A e){
+        if(!e.Cached.ClassName.Contains("sidebar-item")||ThreadRow(e.Cached.ClassName)||Folder(e.Cached.ClassName))return false;
+        switch(e.Cached.Name){
+            case "新聊天":case "新对话":case "dot":case "资料空间":case "插件":case "代码审查":case "更多":
+            case "New chat":case "Library":case "Plugins":case "Code review":case "More":return true;
+            default:return false;
+        }
+    }
+    static bool Folder(string c){return c.Contains("sidebar-item")&&c.Contains("group/folder-row");}
+    static bool Current(string c){return c.Contains("[--color-text:var(--color-text-emphasis)]");}
+    static bool More(string name){
+        return System.Text.RegularExpressions.Regex.IsMatch(name.Trim(),@"^(显示更多|展开显示|展开更多|加载更多|查看更多|显示全部|展开全部|查看全部|收起|折叠|显示较少|Show more|Show less|Show all|Load more)(对话|聊天|会话|线程)?(\s*[（(]?\d+[)）]?)?[.…]*$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+    static bool Extra(A e){
+        return !ThreadRow(e.Cached.ClassName)&&!Folder(e.Cached.ClassName)&&More(e.Cached.Name);
+    }
+    static string Marker(IntPtr h){return System.IO.Path.Combine(System.IO.Path.GetTempPath(),"MiScenes-row-"+h+".txt");}
+    static string RowId(A e){return String.Join(".",e.GetRuntimeId());}
+    static string ReadMark(IntPtr h){
+        try{
+            var path=Marker(h);
+            if((DateTime.UtcNow-System.IO.File.GetLastWriteTimeUtc(path)).TotalSeconds<20)return System.IO.File.ReadAllText(path);
+        }catch{}
+        return "";
+    }
+    static System.Collections.Generic.List<A> Sidebar(A root){
+        var cache=new CacheRequest();cache.Add(A.IsKeyboardFocusableProperty);cache.Add(A.NameProperty);cache.Add(A.ClassNameProperty);cache.Add(A.BoundingRectangleProperty);cache.Add(A.IsOffscreenProperty);
+        var rows=new System.Collections.Generic.List<A>();var b=root.Current.BoundingRectangle;
+        using(cache.Activate()){
+            foreach(A e in root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button))){
+                var r=e.Cached.BoundingRectangle;
+                if(r.IsEmpty||r.Width<30||r.Height<=0||r.Left<b.Left||r.Left>b.Left+b.Width*.45)continue;
+                if(!Extra(e)&&(r.Width<100||(!ThreadRow(e.Cached.ClassName)&&!Folder(e.Cached.ClassName)&&!Entry(e))))continue;
+                if(!e.Cached.IsKeyboardFocusable)continue;
+                rows.Add(e);
+            }
+        }
+        var anchor=rows.Find(e=>Folder(e.Cached.ClassName)||ThreadRow(e.Cached.ClassName)||Entry(e));
+        if(anchor==null)return rows;
+        var bounds=anchor.Cached.BoundingRectangle;
+        rows.RemoveAll(e=>Extra(e)&&(e.Cached.BoundingRectangle.Left<bounds.Left-8||e.Cached.BoundingRectangle.Right>bounds.Right+12));
+        rows.Sort((a,z)=>Entry(a)!=Entry(z)?(Entry(a)?-1:1):a.Cached.BoundingRectangle.Top.CompareTo(z.Cached.BoundingRectangle.Top));
+        return rows;
+    }
+    [DllImport("user32.dll")] static extern int GetMessageTime();
+    sealed class Ring:System.Windows.Forms.Form{
+        protected override bool ShowWithoutActivation{get{return true;}}
+        protected override System.Windows.Forms.CreateParams CreateParams{
+            get{var cp=base.CreateParams;cp.ExStyle|=0x080800A0;return cp;}
+        }
+        void Frame(System.Drawing.Rectangle target){
+            Bounds=target;
+            var region=new System.Drawing.Region(ClientRectangle);
+            region.Exclude(new System.Drawing.Rectangle(4,3,Width-7,Height-6));Region=region;
+        }
+        IntPtr ownerWindow;
+        string token;
+        A tracked;
+        System.Collections.Generic.List<A> items;
+        int position=-1;
+        bool moving;
+        void LoadItems(){
+            var root=A.FromHandle(ownerWindow);
+            bool q=token.StartsWith("q:");
+            items=q?QuestionRows(root):Sidebar(root);
+            string key=token.Split('_')[0];
+            position=items==null?-1:items.FindIndex(e=>(q?QuestionId(e):RowId(e))==key);
+            tracked=position<0?null:items[position];
+        }
+        protected override void WndProc(ref System.Windows.Forms.Message m){
+            if(m.Msg==0x8051){
+                if(m.LParam!=ownerWindow||moving||unchecked((uint)(Environment.TickCount-GetMessageTime()))>65)return;
+                moving=true;
+                try{
+                    if(GetForegroundWindow()!=ownerWindow||ReadMark(ownerWindow)!=token)return;
+                    if(items==null||token.StartsWith("q:"))LoadItems();
+                    int next=position+(m.WParam.ToInt32()==30?-1:1);
+                    if(position<0||next<0||next>=items.Count)return;
+                    var row=items[next];
+                    if(!row.Current.IsEnabled)return;
+                    object scroll;
+                    if(row.Current.IsOffscreen&&row.TryGetCurrentPattern(ScrollItemPattern.Pattern,out scroll))
+                        ((ScrollItemPattern)scroll).ScrollIntoView();
+                    var r=row.Current.BoundingRectangle;
+                    if(r.IsEmpty||r.Height<8||r.Width<10||row.Current.IsOffscreen||GetForegroundWindow()!=ownerWindow||ReadMark(ownerWindow)!=token)return;
+                    string replacement=(token.StartsWith("q:")?QuestionId(row):RowId(row))+"_"+Guid.NewGuid().ToString("N");
+                    System.IO.File.WriteAllText(Marker(ownerWindow),replacement);
+                    token=replacement;tracked=row;position=next;
+                    Frame(new System.Drawing.Rectangle((int)r.Left,(int)r.Top,(int)r.Width,(int)r.Height));
+                }catch(Exception){items=null;}
+                finally{moving=false;}
+                return;
+            }
+            base.WndProc(ref m);
+        }
+        public Ring(IntPtr h,string id,System.Drawing.Rectangle rect){
+            ownerWindow=h;token=id;
+            FormBorderStyle=System.Windows.Forms.FormBorderStyle.None;
+            ShowInTaskbar=false;TopMost=true;StartPosition=System.Windows.Forms.FormStartPosition.Manual;
+            AutoScaleMode=System.Windows.Forms.AutoScaleMode.None;
+            Text="MiScenes Selection "+h;Opacity=0.98;Bounds=rect;BackColor=System.Drawing.Color.FromArgb(40,159,255);
+            Frame(rect);
+            var timer=new System.Windows.Forms.Timer{Interval=80};
+            timer.Tick+=delegate{
+                if(moving)return;
+                if(GetForegroundWindow()==h&&ReadMark(h)==token){
+                    try{
+                        if(tracked==null)LoadItems();
+                        if(tracked!=null&&!tracked.Current.IsOffscreen&&(!token.StartsWith("q:")||QuestionId(tracked)==token.Split('_')[0])){
+                            var r=tracked.Current.BoundingRectangle;
+                            if(!r.IsEmpty&&r.Width>=10&&r.Height>=8&&ReadMark(h)==token){
+                                var target=new System.Drawing.Rectangle((int)r.Left,(int)r.Top,(int)r.Width,(int)r.Height);
+                                if(Bounds!=target)Frame(target);
+                                return;
+                            }
+                        }
+                    }catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
+                }
+                timer.Dispose();Close();
+                try{if(ReadMark(h)==token)System.IO.File.Delete(Marker(h));}catch(System.IO.IOException){}
+            };timer.Start();
+        }
+    }
+    static System.Collections.Generic.List<A> QuestionRows(A root){
+        var skip=root.FindFirst(TreeScope.Descendants,new AndCondition(
+            new PropertyCondition(A.ControlTypeProperty,ControlType.Button),
+            new OrCondition(new PropertyCondition(A.NameProperty,"跳过"),new PropertyCondition(A.NameProperty,"Skip"))));
+        if(skip==null||skip.Current.IsOffscreen)return null;
+        var panel=TreeWalker.ControlViewWalker.GetParent(skip);
+        if(panel==null||panel.Current.ControlType!=ControlType.Group)return null;
+        var buttons=panel.FindAll(TreeScope.Children,new PropertyCondition(A.ControlTypeProperty,ControlType.Button));
+        A send=null;
+        foreach(A b in buttons)if(Submit(b.Current.Name,true)&&!b.Current.IsOffscreen)send=b;
+        if(send==null||!Beside(skip,send,2))return null;
+        var rows=new System.Collections.Generic.List<A>();
+        foreach(A el in panel.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.RadioButton))){
+            var rect=el.Current.BoundingRectangle;
+            if(!rect.IsEmpty&&rect.Width>50&&rect.Height>5&&rect.Top<skip.Current.BoundingRectangle.Top&&el.Current.IsEnabled)rows.Add(el);
+        }
+        rows.Sort((a,b)=>a.Current.BoundingRectangle.Top.CompareTo(b.Current.BoundingRectangle.Top));
+        if(rows.Count>0 && send.Current.IsEnabled)rows.Add(send);
+        return rows;
+    }
+    static string QuestionId(A e){
+        // Store only an ephemeral identity, never the question or the draft text.
+        uint hash=2166136261;
+        foreach(char c in e.Current.Name)hash=unchecked((hash^c)*16777619);
+        return "q:"+RowId(e)+":"+hash.ToString("X8");
+    }
+    static int QuestionMove(IntPtr h,System.Collections.Generic.List<A> rows,string mode){
+        if(rows.Count==0||GetForegroundWindow()!=h)return 25;
+        var mark=ReadMark(h);
+        string key=mark.Split('_')[0];
+        int i=rows.FindIndex(e=>QuestionId(e)==key);
+        if(mode=="--toggle"){
+            if(i<0||ReadMark(h)!=mark)return 25;
+            var row=rows[i];
+            object invoke;
+            if(row.Current.IsOffscreen||!row.Current.IsEnabled||!row.TryGetCurrentPattern(InvokePattern.Pattern,out invoke))return 25;
+            if(GetForegroundWindow()!=h||QuestionId(row)!=key||ReadMark(h)!=mark)return 25;
+            if(row.Current.ControlType==ControlType.Button){
+                if(!Submit(row.Current.Name,true))return 25;
+                System.IO.File.Delete(Marker(h));
+            }
+            ((InvokePattern)invoke).Invoke();
+            return 24;
+        }
+        int last=rows.FindLastIndex(e=>e.Current.ControlType==ControlType.RadioButton);
+        if(last<0)return 25;
+        int next=i<0?(mode=="--prev"?last:0):Math.Max(0,Math.Min(rows.Count-1,i+(mode=="--prev"?-1:1)));
+        var target=rows[next];object scroll;
+        if(target.Current.IsOffscreen&&target.TryGetCurrentPattern(ScrollItemPattern.Pattern,out scroll)){
+            ((ScrollItemPattern)scroll).ScrollIntoView();Thread.Sleep(50);
+        }
+        return Mark(h,target,true)==17?23:25;
+    }
+    static int Mark(IntPtr h,A e,bool question=false){
+        var r=e.Current.BoundingRectangle;
+        if(r.IsEmpty||r.Height<8||r.Width<10||e.Current.IsOffscreen||GetForegroundWindow()!=h)return 14;
+        string id=(question?QuestionId(e):RowId(e))+"_"+Guid.NewGuid().ToString("N");
+        System.IO.File.WriteAllText(Marker(h),id);
+        var start=new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName,
+            h+" --ring "+id+" "+(int)r.Left+" "+(int)r.Top+" "+(int)r.Width+" "+(int)r.Height);
+        start.UseShellExecute=false;start.CreateNoWindow=true;
+        Process.Start(start).Dispose();return 17;
+    }
+    // The expander occupies the slot of the first new conversation.
+    static int Neighbor(int before,int after){return Math.Min(before,after-1);}
+    static int Navigate(A root,IntPtr h,string mode,string folderName=null,string previous=null,int before=-1){
+        if(mode=="--prev"||mode=="--next"||mode=="--toggle"){
+            var options=QuestionRows(root);
+            if(options!=null)return QuestionMove(h,options,mode);
+            if(ReadMark(h).StartsWith("q:")){
+                System.IO.File.Delete(Marker(h));
+                if(mode=="--toggle")return 25;
+            }
+        }
+        if((mode=="--prev"||mode=="--next")&&Collapsed(root))
+            return GetForegroundWindow()!=h?12:mode=="--prev"?21:22;
+        var rows=Sidebar(root);
+        if(rows.Count==0)return 12;
+        int active=rows.FindIndex(e=>ThreadRow(e.Cached.ClassName)&&Current(e.Cached.ClassName));
+        string mark=ReadMark(h);
+        string selected=mark.Split('_')[0];
+        int focused=mark==""?-1:rows.FindIndex(e=>RowId(e)==selected);
+        if(mode=="--restore-more"){
+            if(mark!=""||GetForegroundWindow()!=h)return 14;
+            int parent=rows.FindIndex(e=>Folder(e.Cached.ClassName)&&RowId(e)==previous);
+            if(parent<0){
+                var matches=rows.FindAll(e=>Folder(e.Cached.ClassName)&&e.Cached.Name==folderName);
+                if(matches.Count!=1)return 14;
+                parent=rows.IndexOf(matches[0]);
+            }
+            var chats=new System.Collections.Generic.List<A>();
+            for(int k=parent+1;k<rows.Count&&ThreadRow(rows[k].Cached.ClassName);k++)chats.Add(rows[k]);
+            if(chats.Count==before)return 19;
+            int index=Neighbor(before,chats.Count);
+            A target=index<0?rows[parent]:chats[index];
+            object moreScroll;
+            if(target.Current.IsOffscreen&&target.TryGetCurrentPattern(ScrollItemPattern.Pattern,out moreScroll)){
+                ((ScrollItemPattern)moreScroll).ScrollIntoView();
+                Thread.Sleep(90);
+            }
+            if(target.Current.IsOffscreen){
+                target=rows[parent];
+                for(int k=0;k<chats.Count;k++){
+                    int n=index-k;
+                    if(n>=0&&!chats[n].Current.IsOffscreen){target=chats[n];break;}
+                    n=index+k;
+                    if(n<chats.Count&&!chats[n].Current.IsOffscreen){target=chats[n];break;}
+                }
+            }
+            return Mark(h,target)==17?17:14;
+        }
+        if(mode=="--restore-folder"){
+            if(mark!=previous||GetForegroundWindow()!=h)return 14;
+            if(focused<0||!Folder(rows[focused].Cached.ClassName)){
+                var matches=rows.FindAll(e=>Folder(e.Cached.ClassName)&&e.Cached.Name==folderName);
+                if(matches.Count!=1)return 14;
+                focused=rows.IndexOf(matches[0]);
+            }
+            return Mark(h,rows[focused])==17?16:14;
+        }
+        int i=focused>=0?focused:active;
+        if(mode=="--rows"){Console.WriteLine("entries={0} more={1}",rows.FindAll(Entry).Count,rows.FindAll(Extra).Count);Console.WriteLine("folders={0} chats={1} activeRow={2} markedRow={3}",rows.FindAll(e=>Folder(e.Cached.ClassName)).Count,rows.FindAll(e=>ThreadRow(e.Cached.ClassName)).Count,active+1,focused+1);return 0;}
+        if(GetForegroundWindow()!=h||rows.Count==0)return 12;
+        if(mode=="--toggle"){
+            if(focused<0)return 15;
+            var f=rows[focused];object obj;
+            if(f.Current.IsOffscreen||!f.Current.IsEnabled||ReadMark(h)!=mark)return 14;
+            bool entry=Entry(f)||ThreadRow(f.Cached.ClassName)||Extra(f);
+            if(entry&&f.TryGetCurrentPattern(InvokePattern.Pattern,out obj)){
+                if(!f.Current.IsEnabled||GetForegroundWindow()!=h||f.Current.Name!=f.Cached.Name||f.Current.ClassName!=f.Cached.ClassName)return 14;
+                if(Extra(f)){
+                    int parent=focused-1;
+                    while(parent>=0&&ThreadRow(rows[parent].Cached.ClassName))parent--;
+                    if(parent>=0&&Folder(rows[parent].Cached.ClassName)){
+                        var folder=rows[parent];
+                        string key=RowId(folder),label=folder.Cached.Name;
+                        System.IO.File.Delete(Marker(h));
+                        ((InvokePattern)obj).Invoke();
+                        for(int attempt=0;attempt<4;attempt++){
+                            Thread.Sleep(110);
+                            int result=Navigate(root,h,"--restore-more",label,key,focused-parent-1);
+                            if(result!=19)return result;
+                        }
+                        return 14;
+                    }
+                }
+                System.IO.File.Delete(Marker(h));
+                ((InvokePattern)obj).Invoke();return 18;
+            }
+            if(!f.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out obj)||(!Entry(f)&&!Folder(f.Current.ClassName))||GetForegroundWindow()!=h)return 14;
+            bool project=Folder(f.Cached.ClassName);
+            string name=f.Cached.Name;
+            var toggle=(ExpandCollapsePattern)obj;
+            if(toggle.Current.ExpandCollapseState==ExpandCollapseState.Collapsed)toggle.Expand();
+            else if(toggle.Current.ExpandCollapseState==ExpandCollapseState.Expanded)toggle.Collapse();else return 14;
+            if(project){
+                Thread.Sleep(120);
+                return Navigate(root,h,"--restore-folder",name,mark);
+            }
+            System.IO.File.Delete(Marker(h));
+            return 16;
+        }
+        int j=i<0?0:i+(mode=="--prev"?-1:1);
+        if(j<0||j>=rows.Count)return 13;
+        A next=rows[j];object scroll;
+        if(!next.Current.IsEnabled||GetForegroundWindow()!=h)return 14;
+        if(next.Current.IsOffscreen&&next.TryGetCurrentPattern(ScrollItemPattern.Pattern,out scroll))
+            ((ScrollItemPattern)scroll).ScrollIntoView();
+        if(GetForegroundWindow()!=h)return 14;
+        if(next.Current.IsOffscreen)Thread.Sleep(90);
+        return Mark(h,next);
+    }
+    static bool popup;
+    static bool Beside(A a,A b,double max){
+        if(a==null||b==null)return false;
+        var x=a.Current.BoundingRectangle;var y=b.Current.BoundingRectangle;
+        return !x.IsEmpty&&!y.IsEmpty&&Math.Abs(x.Top-y.Top)<x.Height*.45&&y.Left>=x.Right-2&&y.Left-x.Right<x.Width*max;
+    }
+    static A Find(A root,bool confirm,out A send){
+        send=null;A chosen=null,skip=null;
+        var b=root.Current.BoundingRectangle;
+        if(!confirm){
+            var fast=root.FindAll(TreeScope.Descendants,new AndCondition(new PropertyCondition(A.ControlTypeProperty,ControlType.Button),new PropertyCondition(A.NameProperty,"听写")));
+            if(fast.Count==1){
+                var el=fast[0];var rect=el.Current.BoundingRectangle;
+                if(!rect.IsEmpty&&!el.Current.IsOffscreen&&b.Contains(rect)&&rect.Top>b.Top+b.Height*.83&&rect.Left>b.Left+b.Width*.38&&rect.Width<=110&&rect.Height<=110){
+                    var quickSkip=root.FindFirst(TreeScope.Descendants,new AndCondition(new PropertyCondition(A.ControlTypeProperty,ControlType.Button),new PropertyCondition(A.NameProperty,"跳过")));
+                    popup=quickSkip!=null&&Beside(el,quickSkip,1.5);
+                    return el;
+                }
+            }
+        }
+        var names=new[]{"听写","Dictate","Start dictation","跳过","Skip","发送","Send","Send message","发送消息","引导","Steer"};
+        var props=Array.ConvertAll(names,n=>(Condition)new PropertyCondition(A.NameProperty,n));
+        var q=new AndCondition(new PropertyCondition(A.ControlTypeProperty,ControlType.Button),new OrCondition(props));
+        var list=new System.Collections.Generic.List<A>();
+        foreach(A e in root.FindAll(TreeScope.Descendants,q)){
+            var r=e.Current.BoundingRectangle;
+            if(e.Current.IsOffscreen||r.IsEmpty||!b.Contains(r)||r.Top<b.Top+b.Height*.35||r.Left<b.Left+b.Width*.32||r.Width>160||r.Height>110)continue;
+            list.Add(e);
+        }
+        foreach(var e in list){
+            if(!Match(e.Current.Name,false))continue;
+            foreach(var next in list){
+                if((next.Current.Name=="跳过"||next.Current.Name=="Skip")&&Beside(e,next,1.5)){
+                    if(chosen!=null)return null;
+                    chosen=e;skip=next;
+                }
+            }
+        }
+        bool panel=chosen!=null;
+        if(confirm && panel!=popup)return null;
+        popup=panel;
+        if(!panel){
+            foreach(var e in list)if(Match(e.Current.Name,false)){if(chosen!=null)return null;chosen=e;}
+        }
+        if(chosen==null)return null;
+        foreach(var e in list)if(Submit(e.Current.Name,panel)&&Beside(skip??chosen,e,1.5)){
+            if(send!=null)return null;send=e;
+        }
+        return chosen;
+    }
+    static string inputId="";
+    static A Editor(A root,A mic){
+        if(mic==null)return null;
+        var m=mic.Current.BoundingRectangle;A found=null;
+        foreach(A edit in root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Edit))){
+            var r=edit.Current.BoundingRectangle;
+            if(r.IsEmpty||edit.Current.IsOffscreen||edit.Current.IsPassword||!edit.Current.IsEnabled||
+                r.Width<160||r.Left>=m.Left||r.Right<m.Left-100||r.Top>m.Bottom||Math.Abs(r.Bottom-m.Top)>m.Height*3)continue;
+            if(found!=null)return null;
+            found=edit;
+        }
+        return found;
+    }
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count,KeyInput[] events,int size);
+    [StructLayout(LayoutKind.Explicit,Size=40)]
+    struct KeyInput{
+        [FieldOffset(0)]public uint type;
+        [FieldOffset(8)]public ushort key;
+        [FieldOffset(12)]public uint flags;
+    }
+    static bool Backspace(A edit,IntPtr h,bool repeat){
+        object pattern;
+        if(!edit.Current.HasKeyboardFocus||!edit.TryGetCurrentPattern(TextPattern.Pattern,out pattern))return false;
+        var ranges=((TextPattern)pattern).GetSelection();
+        if(ranges.Length!=1)return false;
+        var start=System.Windows.Automation.Text.TextPatternRangeEndpoint.Start;
+        var end=System.Windows.Automation.Text.TextPatternRangeEndpoint.End;
+        if(ranges[0].CompareEndpoints(start,ranges[0],end)!=0){
+            if(repeat)return false;
+            ranges[0].MoveEndpointByRange(start,ranges[0],end);
+            ranges[0].Select();
+            ranges=((TextPattern)pattern).GetSelection();
+            if(ranges.Length!=1||ranges[0].CompareEndpoints(start,ranges[0],end)!=0)return false;
+        }
+        foreach(int key in new[]{16,17,18,91,92})if(GetAsyncKeyState(key)<0)return false;
+        if(!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h||(repeat&&released.WaitOne(0)))return false;
+        return SendInput(2,new[]{new KeyInput{type=1,key=8},new KeyInput{type=1,key=8,flags=2}},40)==2;
+    }
+    static int EraseDraft(A root,IntPtr h,bool panel){
+        var clock=Stopwatch.StartNew();
+        var reader=new Thread(()=>{try{Console.OpenStandardInput().ReadByte();}catch{}finally{released.Set();}});
+        reader.IsBackground=true;reader.Start();
+        var expected=System.IO.File.ReadAllLines(VoicePath(h));
+        var active=ActiveConversation(root);
+        if(expected.Length!=2||expected[0]==""||expected[1]==""||active==null||ChatKey(active)!=expected[0])return 4;
+        popup=panel;
+        A send;var mic=Find(root,true,out send);
+        if(mic==null||send==null||!send.Current.IsEnabled)return 8;
+        var edit=Editor(root,mic);object obj;
+        if(edit==null||RowId(edit)!=expected[1]||!edit.TryGetCurrentPattern(ValuePattern.Pattern,out obj))return 8;
+        var value=(ValuePattern)obj;
+        if(value.Current.IsReadOnly||ChatKey(active)!=expected[0]||GetForegroundWindow()!=h)return 4;
+        if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(35);}
+        if(!Backspace(edit,h,false))return 8;
+        if(released.WaitOne((int)Math.Max(0,340-clock.ElapsedMilliseconds)))return 0;
+        while(clock.ElapsedMilliseconds<10000&&GetForegroundWindow()==h&&!released.WaitOne(0)){
+            long started=clock.ElapsedMilliseconds;
+            if(ChatKey(active)!=expected[0]||!edit.Current.HasKeyboardFocus||value.Current.Value.Length==0||!Backspace(edit,h,true))break;
+            int period=started<1000?55:35;
+            // Never queue missed repeats. Wake immediately on key release.
+            if(released.WaitOne((int)Math.Max(1,started+period-clock.ElapsedMilliseconds)))break;
+        }
+        return 0;
+    }
+    static bool Invoke(A root,IntPtr h,bool stop){
+        A target=null,unused;
+        if(!stop)target=Find(root,false,out unused);
+        else{
+            var cond=new AndCondition(new PropertyCondition(A.ControlTypeProperty,ControlType.Button),new OrCondition(
+                new PropertyCondition(A.NameProperty,"停止听写"),new PropertyCondition(A.NameProperty,"Stop dictation"),new PropertyCondition(A.NameProperty,"Stop dictating")));
+            foreach(A e in root.FindAll(TreeScope.Descendants,cond)){
+                if(e.Current.IsOffscreen)continue;
+                if(target!=null)return false;target=e;
+            }
+        }
+        object action;
+        if(target==null||!target.Current.IsEnabled||!target.TryGetCurrentPattern(InvokePattern.Pattern,out action)||!Match(target.Current.Name,stop))return false;
+        if(!stop){
+            try{var edit=Editor(root,target);inputId=edit==null?"":RowId(edit);}catch{inputId="";}
+        }
+        if(!stop&&(GetForegroundWindow()!=h||(!playBuffered&&released.WaitOne(0))))return false;
+        ((InvokePattern)action).Invoke();return true;
+    }
+    static string VoicePath(IntPtr h){return System.IO.Path.Combine(System.IO.Path.GetTempPath(),"MiScenes-voice-"+h+".txt");}
+    static bool Collapsed(A root){
+        var cond=new AndCondition(new PropertyCondition(A.ControlTypeProperty,ControlType.Button),
+            new OrCondition(new PropertyCondition(A.NameProperty,"显示侧边栏"),
+                            new PropertyCondition(A.NameProperty,"Show sidebar")));
+        var e=root.FindFirst(TreeScope.Descendants,cond);
+        if(e==null||e.Current.IsOffscreen)return false;
+        var r=e.Current.BoundingRectangle;var b=root.Current.BoundingRectangle;
+        return !r.IsEmpty&&r.Top<b.Top+110&&r.Left<b.Left+180;
+    }
+    static string ChatKey(A row){
+        if(row==null)return "";
+        var c=row.Current.ClassName;
+        if(ThreadRow(c))return Current(c)?RowId(row):"";
+        if(row.Current.IsOffscreen||String.IsNullOrEmpty(row.Current.Name))return "";
+        using(var hash=System.Security.Cryptography.SHA256.Create()){
+            return RowId(row)+"."+Convert.ToBase64String(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(row.Current.Name)));
+        }
+    }
+    static string Conversation(A root){
+        var row=ActiveConversation(root);
+        return ChatKey(row);
+    }
+    static A ActiveConversation(A root){
+        if(Collapsed(root)){
+            var b=root.Current.BoundingRectangle;A header=null;
+            foreach(A btn in root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button))){
+                var r=btn.Current.BoundingRectangle;
+                if(r.IsEmpty||r.Left<b.Left||r.Left>b.Left+220||r.Top<b.Top+32||r.Top>b.Top+115||r.Width<55||btn.Current.IsOffscreen)continue;
+                if(header!=null)return null;
+                header=btn;
+            }
+            return header;
+        }
+        var cache=new CacheRequest();cache.Add(A.ClassNameProperty);
+        using(cache.Activate()){
+            foreach(A e in root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button))){
+                var c=e.Cached.ClassName;
+                if(ThreadRow(c)&&Current(c))return e;
+            }
+        }
+        return null;
+    }
+    static int Confirm(A root,IntPtr h,string expected,Stopwatch timer){
+        A send;var mic=Find(root,true,out send);object action;
+        if(mic==null||send==null||!Match(mic.Current.Name,false)||!send.Current.IsEnabled||!send.TryGetCurrentPattern(InvokePattern.Pattern,out action)||
+            !Submit(send.Current.Name,popup)||GetForegroundWindow()!=h)return 8;
+        if(Conversation(root)!=expected||GetForegroundWindow()!=h)return 4;
+        if(timer.ElapsedMilliseconds>=5000||!send.Current.IsEnabled||!Submit(send.Current.Name,popup))return 8;
+        ((InvokePattern)action).Invoke();return 0;
+    }
+    [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface Devices{void EnumAudioEndpoints();void GetDefaultAudioEndpoint(int flow,int role,out Device d);}
+    [ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface Device{void Activate(ref Guid iid,int ctx,IntPtr args,[MarshalAs(UnmanagedType.IUnknown)]out object endpoint);}
+    [ComImport,Guid("5CDF2C82-841E-4546-9722-0CF74078229A"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface Volume{
+        void Register();void Unregister();void Channels();void SetDb();void SetScalar();void GetDb();
+        void GetScalar(out float value);
+        void SetChannel();void SetChannelScalar();void GetChannel();void GetChannelScalar();
+        void SetMute(int mute,IntPtr context);void GetMute(out int mute);
+    }
+    sealed class QuietPlayback:IDisposable{
+        Volume endpoint;
+        bool restore,tracked;
+        public QuietPlayback(){
+            try{
+                var devices=(Devices)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")));
+                Device d;devices.GetDefaultAudioEndpoint(0,1,out d);
+                object obj;Guid iid=typeof(Volume).GUID;
+                d.Activate(ref iid,23,IntPtr.Zero,out obj);
+                endpoint=(Volume)obj;
+            }catch(COMException){}
+        }
+        public int Muted(){int n;endpoint.GetMute(out n);return n;}
+        public float Level(){float n;endpoint.GetScalar(out n);return n;}
+        public void Start(bool guard=false){
+            try{
+                if(endpoint!=null&&Muted()==0){
+                    if(guard)try{CaptureLease.TrackMute(MicRoute.Current(0,1));tracked=true;}catch{}
+                    endpoint.SetMute(1,IntPtr.Zero);restore=true;
+                }
+            }catch(COMException){}
+        }
+        public void Dispose(){
+            if(!restore)return;
+            for(int i=0;i<3;i++){
+                try{if(Muted()!=0)endpoint.SetMute(0,IntPtr.Zero);restore=false;if(tracked)CaptureLease.ClearMute();return;}
+                catch(COMException){Thread.Sleep(40);}
+            }
+        }
+    }
+    static bool playBuffered;
+    static ManualResetEvent released=new ManualResetEvent(false);
+    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
+    static int Main(string[] args){
+        if(args.Length==1&&(args[0]=="--apps"||args[0]=="--volume")){
+            SetProcessDPIAware();
+            var ui=new Thread(()=>{if(args[0]=="--apps")MicApps.Edit();else MicTone.Edit();});
+            ui.SetApartmentState(ApartmentState.STA);ui.Start();ui.Join();return 0;
+        }
+        if(args.Length==1&&args[0]=="--defaults"){foreach(var id in MicRoute.Snapshot())Console.WriteLine(id);return 0;}
+        if(args.Length==1&&args[0]=="--cue-pair")return MicTone.Pair();
+        if(args.Length==1&&(args[0]=="--cue-up"||args[0]=="--cue-down")){
+            bool ok=MicTone.Play(args[0]=="--cue-up");
+            Console.WriteLine(MicTone.Status);return ok?0:1;
+        }
+        if(args.Length==1&&args[0]=="--preview-cues"){
+            Environment.SetEnvironmentVariable("MI_CUES","1");
+            MicTone.Play(true);Thread.Sleep(500);MicTone.Play(false);
+            Console.WriteLine(MicTone.Status);return 0;
+        }
+        if(args.Length==1&&args[0]=="--check-local-cues"){
+            foreach(bool start in new[]{true,false}){
+                var pcm=MicTone.Samples(start,100,true);
+                var quiet=MicTone.Samples(start,0,true);
+                foreach(byte b in quiet)if(b!=0)return 1;
+                Console.WriteLine("{0} samples={1} {2}",start?"start":"end",pcm.Length/4,MicTone.Status);
+            }
+            return MicTone.Status.Contains("original")?1:0;
+        }
+        if(args.Length==1&&args[0]=="--test-cues"){
+            var a=MicTone.Wave(true);var b=MicTone.Wave(false);
+            double up=0,down=0;var silent=MicTone.Wave(true,0);
+            for(int i=0;i<a.Length;i+=2){
+                up+=Math.Pow(BitConverter.ToInt16(a,i),2);
+                down+=Math.Pow(BitConverter.ToInt16(b,i),2);
+                if(BitConverter.ToInt16(silent,i)!=0)return 1;
+            }
+            double delta=10*Math.Log10(down/up);
+            Console.WriteLine("end gain={0:F2} dB",delta);
+            return a.Length==57600&&b.Length==57600&&delta>1.4&&delta<1.6?0:1;
+        }
+        if(args.Length==1&&args[0]=="--decode-test")return MiSbc.Compare();
+        int result=Run(args);
+        return CaptureLease.Failed?13:result;
+    }
+    static int Run(string[] args){
+        if(args.Length==2&&args[0]=="--guard")return CaptureLease.Guard(int.Parse(args[1]));
+        if(args.Length==1&&args[0]=="--cable-status")return AudioBridge.CableStatus();
+        if(args.Length==1&&args[0]=="--recover"){int rc=CaptureLease.Guard(0);AudioBridge.CheckCable();return rc;}
+        if(args.Length==1&&(args[0]=="--bridge-test"||args[0]=="--guard-test"))
+            using(var test=new AudioBridge(released))return test.Test(args[0]=="--guard-test");
+        if(args.Length==1&&args[0]=="--test")return Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)?0:1;
+        try{
+            if(args.Length==1&&args[0]=="--test-playback"){
+                var q=new QuietPlayback();int old=q.Muted();float level=q.Level();
+                using(q){
+                    q.Start();
+                    using(var nested=new QuietPlayback()){nested.Start();}
+                    if(q.Muted()==0)return 5;
+                }
+                Console.WriteLine("initial={0} during=muted final={1} volumeUnchanged={2}",old,q.Muted(),level==q.Level());
+                return q.Muted()==old&&q.Level()==level?0:5;
+            }
+            SetProcessDPIAware();
+            var h=new IntPtr(long.Parse(args[0]));
+            if(args.Length==7&&args[1]=="--ring"){
+                if(ReadMark(h)!=args[2]||GetForegroundWindow()!=h)return 14;
+                System.Windows.Forms.Application.Run(new Ring(h,args[2],new System.Drawing.Rectangle(int.Parse(args[3]),int.Parse(args[4]),int.Parse(args[5]),int.Parse(args[6]))));return 0;
+            }
+            if(args.Length==2&&args[1]=="--stream"){
+                int pid;GetWindowThreadProcessId(h,out pid);
+                string name=Process.GetProcessById(pid).ProcessName+".exe";
+                if(GetForegroundWindow()!=h||!MicApps.Allows(name))return 2;
+                using(var stream=new AudioBridge(released)){
+                    int r=stream.Open();if(r!=0)return r;
+                    if(GetForegroundWindow()!=h)return 2;
+                    stream.StartCue();
+                    var timer=Stopwatch.StartNew();
+                    while(!released.WaitOne(35))if(GetForegroundWindow()!=h||timer.ElapsedMilliseconds>60000)return 9;
+                    return stream.Drain()?14:12;
+                }
+            }
+            int owner;GetWindowThreadProcessId(h,out owner);
+            var exe=Process.GetProcessById(owner).ProcessName.ToLowerInvariant();
+            A root=null;
+            if(exe!="codex"&&exe!="chatgpt")return 2;
+            if(args.Length!=2)return 2;
+            if(args[1]!="--remote")root=A.FromHandle(h);
+            if(args[1]=="--rows"||args[1]=="--prev"||args[1]=="--next"||args[1]=="--toggle")return Navigate(root,h,args[1]);
+            if(args[1]=="--erase"||args[1]=="--erase-panel")return EraseDraft(root,h,args[1]=="--erase-panel");
+            if(args[1]=="--probe"){Console.WriteLine("context={0} collapsed={1}",Conversation(root).Length>0,Collapsed(root));A send;var mic=Find(root,false,out send);Console.WriteLine("found={0} popup={1} editor={2}",mic!=null,popup,Editor(root,mic)!=null);return 0;}
+            if(args[1]=="--confirm"||args[1]=="--panel"){popup=args[1]=="--panel";
+            var timer=Stopwatch.StartNew();
+            var expected=System.IO.File.ReadAllLines(VoicePath(h))[0];
+            if(expected.Length==0||Conversation(root)!=expected)return 4;
+            while(timer.ElapsedMilliseconds<5000){
+                if(GetForegroundWindow()!=h)return 2;
+                int result=Confirm(root,h,expected,timer);
+                if(result!=8)return result;
+                Thread.Sleep(115);
+            }
+            return 8;}
+            bool remote=args[1]=="--remote";
+            if(!remote&&args[1]!="--hold")return 2;
+            if(remote&&!MicApps.Allows(exe+".exe"))return 2;
+            using(var bridge=remote?new AudioBridge(released):null){
+            bool keyup=false;
+            if(remote){
+                if(GetForegroundWindow()!=h)return 2;
+                var uiRoot=System.Threading.Tasks.Task.Factory.StartNew(()=>A.FromHandle(h));
+                int result=bridge.Open();
+                playBuffered=true;
+                if(result!=0)return result;
+                root=uiRoot.Result;
+                if(root.Current.ProcessId!=owner)return 2;
+            }else{
+            var t=new Thread(()=>{try{keyup=Console.OpenStandardInput().ReadByte()==1;}finally{released.Set();}});
+            t.IsBackground=true;t.Start();
+            }
+            for(int attempt=0;;attempt++){
+                if(GetForegroundWindow()!=h||(remote?bridge.Cancelled:released.WaitOne(0)))return 2;
+                if(Invoke(root,h,false)){if(remote)bridge.Invoked();break;}
+                if(attempt>=7)return 3;
+                if(remote)Thread.Sleep(120);else if(released.WaitOne(150))return 3;
+            }
+            using(var quiet=new QuietPlayback()){
+            if(remote)bridge.StartCue();
+            quiet.Start(remote);
+
+            var clock=Stopwatch.StartNew();
+            string conversation="";
+            try{conversation=Conversation(root);}catch{}
+            int lost=0;while(!released.WaitOne(40)&&clock.ElapsedMilliseconds<60000){lost=GetForegroundWindow()==h?0:lost+1;if(lost>=8)break;}
+            if(remote)keyup=lost<8&&bridge.Drain();
+            bool manual=keyup&&released.WaitOne(0)&&GetForegroundWindow()==h&&clock.ElapsedMilliseconds<60000;
+            for(int i=0;i<18;i++){
+                try{if(Invoke(root,h,true)){
+                    if(remote)bridge.Stopped();
+                    if(!manual)return remote&&bridge.Cancelled?12:9;
+                    System.IO.File.WriteAllLines(VoicePath(h),new[]{conversation,inputId});
+                    return popup?10:0;
+                }}catch(ElementNotAvailableException){}
+                Thread.Sleep(90);
+            }
+            return 7;
+            }
+            }
+        }catch{return 6;}
+    }
+}

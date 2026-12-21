@@ -1,0 +1,4 @@
+MiSbc.dll uses BlueZ libsbc 2.2 (LGPL 2.1 or later, see libsbc-LICENSE.txt).
+Source: https://www.kernel.org/pub/linux/bluetooth/sbc-2.2.tar.xz
+MiScenes Windows port 2026-12-22: Clang field alignment, portable encoder primitives and mSBC wrapper.
+See Source/vendor/sbc-2.2.tar.xz, Source/build-sbc.ps1 and Source/src/msbc.c in the complete archive.

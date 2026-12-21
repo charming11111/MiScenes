@@ -1,0 +1,6 @@
+$fw="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
+& "$fw\csc.exe" /nologo /target:exe /optimize+ /codepage:65001 "/r:$fw\WPF\UIAutomationClient.dll" "/r:$fw\WPF\UIAutomationTypes.dll" "/r:$fw\WPF\WindowsBase.dll" "/out:.build\target\release\MiVoice.exe" /r:.build\naudio\lib\net35\NAudio.dll src\MiVoice.cs src\MicRoute.cs src\AudioBridge.cs src\MicApps.cs src\MicTone.cs src\MiSbc.cs
+if($LASTEXITCODE){throw "MiVoice build failed"}
+
+
+Copy-Item .build\naudio\lib\net35\NAudio.dll .build\target\release -Force
