@@ -1,4 +1,4 @@
-# 小米遥控器 · MiScenes 0.1 Beta 安装与使用
+# 小米遥控器 · MiScenes 0.1 Beta 3 安装与使用
 
 仅验证过 **小米蓝牙语音遥控器**，背标 MI P/N **D79C100127AC5**，S.V. **3.6.0.4**。设备报告硬件 **3.0**、固件 **1.0.265.27**。请在 Windows 设备管理器中打开对应蓝牙 HID 设备的「属性 → 详细信息 → 设备实例路径」，核对包含 **VID&012717_PID&32B8_REV&0004**。蓝牙名称、外观相同也可能是其他型号。标识不符请勿安装驱动，其他固件未验证。
 
@@ -48,3 +48,9 @@
 
 
 
+
+## 关于与更新 · About and updates
+
+在「设置 → 关于」查看开发者 charming清风（[@charming11111](https://github.com/charming11111)）、项目、许可及反馈入口。自动检查默认开启，每 24 小时最多一次，读取 GitHub 公开发布列表（含测试版）。可关闭或手动检查。发现新版本只提醒，不自动下载或安装。请求不附带场景、设备绑定或语音数据。
+
+Settings → About shows the developer, project, license and feedback links. Automatic checks query the public GitHub releases list, including pre-releases, at most once every 24 hours by default. You can disable them or check manually. Updates are notification-only. No device bindings, profiles or recordings are sent.

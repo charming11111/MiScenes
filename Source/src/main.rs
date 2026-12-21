@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod battery;
+mod updates;
 mod history;
 mod model;
 mod pointer;
@@ -260,6 +261,7 @@ struct App {
     scene_menu: Option<usize>,
     picker: Option<view::Picker>,
     player: runtime::Player,
+    updates: updates::Checker,
     page_settings: usize,
     low_warned: bool,
     recent: std::collections::VecDeque<String>,
@@ -2026,6 +2028,7 @@ fn main() {
             scene_menu: None,
             picker: None,
             player: runtime::Player::new(h),
+            updates: Default::default(),
             page_settings: 0,
             low_warned: false,
             recent: Default::default(),
@@ -2091,6 +2094,7 @@ fn main() {
         }
         let watch = runtime::Watch::install(h);
         SetTimer(h, 52, watch.interval(), None);
+        SetTimer(h, updates::TIMER, 12000, None);
         if use_q {
             SetTimer(h, 58, 60000, None);
         }
@@ -2382,6 +2386,11 @@ fn main() {
                     WM_TIMER if msg.wParam == pointer::TIMER => app.move_tick(),
                     WM_TIMER if msg.wParam == PULSE => app.tick(),
                     WM_TIMER if msg.wParam == 58 => app.battery_update(),
+                    WM_TIMER if msg.wParam == updates::TIMER => {
+                        SetTimer(h, updates::TIMER, 3600000, None);
+                        app.check_version(false);
+                    }
+                    updates::READY => app.version_result(),
                     WM_TIMER if msg.wParam == 52 => app.sync(),
                     v if v == TRAY + 4096 => match msg.lParam as u32 {
                         WM_LBUTTONUP => app.cmd(21, 0),

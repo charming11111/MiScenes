@@ -20,6 +20,7 @@ pub struct Prefs {
     pub disable_lock: bool,
     pub computer_mic: bool,
     pub silent_mic: bool,
+    pub disable_updates: bool,
 }
 fn default_theme() -> usize {
     1
@@ -150,8 +151,12 @@ impl App {
             view::update(self);
             return;
         }
-        if (84..=86).contains(&id) {
-            self.page_settings = id - 84;
+        if (312..=318).contains(&id) {
+            self.about_action(id);
+            return;
+        }
+        if (84..=86).contains(&id) || id == 319 {
+            self.page_settings = if id==319 {3} else {id - 84};
             view::update(self);
             return;
         }
@@ -167,6 +172,7 @@ impl App {
             96..=98 => next.theme = id - 96,
             99 => next.allow_edit = !next.allow_edit,
             304 => next.quiet_battery = !next.quiet_battery,
+            311 => next.disable_updates = !next.disable_updates,
             307 => next.computer_mic = !next.computer_mic,
             309 => next.silent_mic = !next.silent_mic,
             306 => next.disable_lock = !next.disable_lock,
@@ -190,6 +196,7 @@ impl App {
         }
         self.g = Default::default();
         self.prefs = next;
+        if id==311 && !self.prefs.disable_updates { self.check_version(false); }
         self.prefs.apply();
         view::chrome(self.h);
         view::osd::set_duration(self.prefs.duration);
@@ -348,6 +355,7 @@ fn import_guard() {
     assert_eq!(old.theme, 1);
     assert!(!old.drag);
     assert!(!old.computer_mic);
+    assert!(!old.disable_updates);
 }
 
 #[test]

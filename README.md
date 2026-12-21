@@ -1,4 +1,4 @@
-# MiScenes · 0.1 Beta
+# MiScenes · 0.1 Beta 3
 
 **用小米蓝牙语音遥控器控制 Windows 电脑**　·　[English](#english)　·　[使用说明](Guide.md)
 
@@ -11,10 +11,10 @@
 
 | 版本 | 适合谁 |
 | --- | --- |
-| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.2/MiScenes-Setup-0.1-beta-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
-| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.2/MiScenes-Single-0.1-beta-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
+| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.3/MiScenes-Setup-0.1-beta.3-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
+| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.3/MiScenes-Single-0.1-beta.3-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
 
-只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.1-beta.2)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
+只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.1-beta.3)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
 
 ![MiScenes 深色界面，添加场景菜单](docs/add-menu.png)
 
@@ -41,7 +41,7 @@ MiScenes maps the 12 buttons of a compatible Xiaomi Bluetooth voice remote to Wi
 
 **Compatibility first.** Only the unit identified at the top has been tested. In Device Manager, open the Bluetooth HID device, choose Properties → Details → Device instance path, and compare the VID, PID and revision. A matching name or case does not guarantee compatibility. Other firmware versions and ARM64 are untested.
 
-1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.2/MiScenes-Setup-0.1-beta-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.2/MiScenes-Single-0.1-beta-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
+1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.3/MiScenes-Setup-0.1-beta.3-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.3/MiScenes-Single-0.1-beta.3-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
 2. Pair in Windows Bluetooth settings, wake the remote and confirm the matching device in MiScenes. Allow the original Quarbor installer to bind only that remote. Driver installation may require administrator approval.
 3. For push-to-talk, install [VB-CABLE](https://vb-audio.com/Cable/) separately. Button mapping works without it. The included mSBC decoder needs no FFmpeg. Hold the microphone button in Codex, release to stop, then check the transcript before tapping to send.
 4. Select a remote button, choose single, double or long press, then click 录制映射. Record one keyboard shortcut, mouse button or scroll direction in the capture area. Preview before saving. Multi-step macros are not supported.
@@ -60,3 +60,9 @@ Independent project by [charming11111](https://github.com/charming11111). Not af
 
 
 
+
+## 关于与更新 · About and updates
+
+在「设置 → 关于」查看开发者 charming清风（[@charming11111](https://github.com/charming11111)）、项目、许可及反馈入口。自动检查默认开启，每 24 小时最多一次，读取 GitHub 公开发布列表（含测试版）。可关闭或手动检查。发现新版本只提醒，不自动下载或安装。请求不附带场景、设备绑定或语音数据。
+
+Settings → About shows the developer, project, license and feedback links. Automatic checks query the public GitHub releases list, including pre-releases, at most once every 24 hours by default. You can disable them or check manually. Updates are notification-only. No device bindings, profiles or recordings are sent.

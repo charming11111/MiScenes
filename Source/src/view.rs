@@ -65,6 +65,7 @@ struct View {
     remote: bool,
     picker: Option<Picker>,
     settings: bool,
+    release: updates::Status,
     page_settings: usize,
     prefs: settings::Prefs,
     autostart: Option<bool>,
@@ -132,6 +133,7 @@ pub unsafe fn update(a: &App) {
         v.scene_menu = a.scene_menu;
         v.picker = a.picker;
         v.settings = a.settings;
+        v.release = a.updates.status.clone();
         v.page_settings = a.page_settings;
         v.prefs = a.prefs.clone();
         v.autostart = a.autostart;
@@ -428,6 +430,7 @@ impl Canvas {
             y,
             match id {
                 99 => "@\u{ea18}",
+                311 => "@\u{e72c}",
                 304 => "@\u{ee05}",
                 307 => "@\u{e720}",
                 _ => "@\u{e962}",
@@ -444,16 +447,36 @@ impl Canvas {
     unsafe fn settings_panel(&self, v: &mut View) {
         self.txt(234, 24, 200, "软件设置", 23, INK, true);
         self.action(v, 70, [749, 21, 134, 38], "返回遥控器", "@\u{e72b}", false);
-        for (i, s) in ["常规", "操控", "管理"].into_iter().enumerate() {
+        for (i, s) in ["常规", "操控", "管理", "关于"].into_iter().enumerate() {
             let sel = v.page_settings == i;
             self.btn(
                 v,
-                84 + i,
-                [446 + 94 * i as i32, 21, 86, 38],
+                if i == 3 { 319 } else { 84 + i },
+                [362 + 94 * i as i32, 21, 86, 38],
                 s,
                 if sel { BLUE } else { WHITE },
                 if sel { WHITE } else { SOFT },
             );
+        }
+        if v.page_settings == 3 {
+            self.rect([244,88,635,131],16,WHITE);
+            DrawIconEx(self.dc,266,114,scene_icon(256),78,78,0,nil(),DI_NORMAL);
+            self.txt(363,112,158,"MiScenes",25,INK,true);
+            self.rect([506,112,111,30],9,TINT);
+            self.label([506,112,111,30],updates::VERSION,14,true,BLUE,true);
+            self.txt(364,151,179,"开发者   charming清风",14,INK,true);
+            self.action(v,318,[555,149,175,36],"@charming11111","",false);
+            self.rect([244,233,635,128],16,WHITE);
+            self.option(v,233,311,"自动检查更新","每 24 小时检查一次 GitHub，仅提醒，不自动安装",!v.prefs.disable_updates);
+            self.txt(265,311,305,&v.release.description(),14,SOFT,false);
+            self.action(v,312,[576,306,128,40],if matches!(v.release, updates::Status::Checking) {"检查中…"} else {"检查更新"},"",false);
+            self.action(v,317,[715,306,144,40],if matches!(v.release,updates::Status::New(_)) {"查看新版本"} else {"版本下载"},"@\u{e896}",true);
+            self.action(v,313,[244,377,310,48],"GitHub 项目主页","@\u{e8a7}",false);
+            self.action(v,314,[569,377,310,48],"问题反馈","@\u{e939}",false);
+            self.action(v,316,[244,435,310,48],"个人非商业使用许可","@\u{e8a5}",false);
+            self.action(v,315,[569,435,310,48],"第三方组件与授权","@\u{e943}",false);
+            self.label([244,502,635,36],"© 2026 charming清风  ·  charming11111",13,false,SOFT,true);
+            return;
         }
         if v.page_settings == 1 {
             self.txt(245, 72, 300, "按键响应", 15, SOFT, true);
@@ -1180,6 +1203,17 @@ fn render_and_check_targets() {
             std::slice::from_raw_parts(bits as *const u8, 906 * 568 * 4),
         )
         .unwrap();
+        assert_eq!(hit(677 + 40 * 65536),319);
+        for theme in [0,1] {
+            set_theme(theme);
+            UI.with_borrow_mut(|v| v.page_settings=3);
+            render(dc);
+            GdiFlush();
+            for (x,y,id) in [(612,165,318),(821,259,311),(608,320,312),(750,320,317),(368,401,313),(651,401,314),(381,456,316),(690,456,315)]{
+                assert_eq!(hit(x+y*65536),id);
+            }
+            fs::write(format!(".build/about-{theme}.bgra"),std::slice::from_raw_parts(bits as *const u8,906*568*4)).unwrap();
+        }
         for (page, name, x, y, expected) in [
             (1, "control", 800, 362, 99),
             (2, "manage", 790, 242, 300),
