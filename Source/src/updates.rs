@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Networking::WinHttp::*;
 
 pub const REPO: &str = "https://github.com/charming11111/MiScenes";
-pub const VERSION: &str = "0.1 Beta 3";
-pub const TAG: &str = "v0.1-beta.3";
+pub const VERSION: &str = "0.1 Beta 4";
+pub const TAG: &str = "v0.1-beta.4";
 pub const TIMER: usize = 6100;
 pub const READY: u32 = WM_APP + 96;
 
@@ -116,7 +116,43 @@ impl Drop for Handle {
         }
     }
 }
+fn from_feed(data: &[u8]) -> Option<String> {
+    let xml = std::str::from_utf8(data).ok()?;
+    xml.split("<entry>")
+        .skip(1)
+        .filter_map(|entry| {
+            let meta = entry.split_once("<content")?.0;
+            // Bare tags also appear in GitHub's feed. Only accept named MiScenes releases.
+            if !meta.contains("<title>MiScenes ") {
+                return None;
+            }
+            let tag = meta
+                .split_once("href=\"https://github.com/charming11111/MiScenes/releases/tag/")?
+                .1
+                .split_once('"')?
+                .0;
+            Some((version(tag)?, tag.to_string()))
+        })
+        .max()
+        .map(|(_, tag)| tag)
+}
+#[test]
+fn feed_ignores_bare_tags() {
+    let xml=br#"<entry><title>v9.0</title><link href="https://github.com/charming11111/MiScenes/releases/tag/v9.0"/><content/><entry><title>MiScenes 0.1 Beta</title><link href="https://github.com/charming11111/MiScenes/releases/tag/v0.1-beta.2"/><content/>"#;
+    assert_eq!(from_feed(xml).as_deref(), Some("v0.1-beta.2"));
+    assert_eq!(from_feed(b"oops"), None);
+}
 fn fetch() -> Option<String> {
+    request(
+        "api.github.com",
+        "/repos/charming11111/MiScenes/releases?per_page=20",
+    )
+    .and_then(|b| newest(&b))
+    .or_else(|| {
+        request("github.com", "/charming11111/MiScenes/releases.atom").and_then(|b| from_feed(&b))
+    })
+}
+fn request(hostname: &str, path: &str) -> Option<Vec<u8>> {
     unsafe {
         let session = Handle::new(WinHttpOpen(
             w("MiScenes Windows update check").as_ptr(),
@@ -128,16 +164,11 @@ fn fetch() -> Option<String> {
         if WinHttpSetTimeouts(session.0, 4000, 5000, 5000, 8000) == 0 {
             return None;
         }
-        let host = Handle::new(WinHttpConnect(
-            session.0,
-            w("api.github.com").as_ptr(),
-            443,
-            0,
-        ))?;
+        let host = Handle::new(WinHttpConnect(session.0, w(hostname).as_ptr(), 443, 0))?;
         let req = Handle::new(WinHttpOpenRequest(
             host.0,
             w("GET").as_ptr(),
-            w("/repos/charming11111/MiScenes/releases?per_page=20").as_ptr(),
+            w(path).as_ptr(),
             nil(),
             nil(),
             nil(),
@@ -176,7 +207,7 @@ fn fetch() -> Option<String> {
             }
             data.extend_from_slice(&buf[..n as usize]);
         }
-        newest(&data)
+        Some(data)
     }
 }
 fn now() -> u64 {
@@ -200,7 +231,7 @@ impl App {
         if self.updates.pending.is_some() || (!manual && self.prefs.disable_updates) {
             return;
         }
-        let cache = self.path.with_file_name("update-check.json");
+        let cache = self.path.with_file_name("update-check-v2.json");
         if !manual {
             if let Some((at, tag)) = fs::read(&cache)
                 .ok()
@@ -232,7 +263,7 @@ impl App {
         let Ok(result) = rx.try_recv() else { return };
         self.updates.pending = None;
         if let Ok(bytes) = serde_json::to_vec(&(now(), &result)) {
-            let _ = fs::write(self.path.with_file_name("update-check.json"), bytes);
+            let _ = fs::write(self.path.with_file_name("update-check-v2.json"), bytes);
         }
         self.updates.status = classify(result);
         if let Status::New(tag) = &self.updates.status {
@@ -290,9 +321,9 @@ fn releases() {
     assert!(version("v0.1-beta.10") > version(TAG));
     assert!(version("v0.1.0") > version(TAG));
     assert!(version("v0.10") > version("v0.9.99"));
-    assert!(version("v0.1-beta.4/../../").is_none());
-    let data=br#"[{"tag_name":"v0.1-beta.4","draft":false,"prerelease":true},{"tag_name":"v3.0","draft":true,"prerelease":false},{"tag_name":"v0.1-beta.2","draft":false,"prerelease":true}]"#;
-    assert_eq!(newest(data).as_deref(), Some("v0.1-beta.4"));
+    assert!(version("v0.2-beta.1/../../").is_none());
+    let data=br#"[{"tag_name":"v0.2-beta.1","draft":false,"prerelease":true},{"tag_name":"v3.0","draft":true,"prerelease":false},{"tag_name":"v0.1-beta.2","draft":false,"prerelease":true}]"#;
+    assert_eq!(newest(data).as_deref(), Some("v0.2-beta.1"));
     assert!(matches!(classify(newest(data)), Status::New(_)));
     assert!(matches!(classify(newest(b"[]")), Status::Failed));
     assert!(matches!(classify(Some(TAG.into())), Status::Current));
@@ -303,3 +334,4 @@ fn releases() {
 fn live_release() {
     println!("GitHub {}", fetch().expect("read release list"));
 }
+
