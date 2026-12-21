@@ -69,7 +69,7 @@ struct View {
     prefs: settings::Prefs,
     autostart: Option<bool>,
     battery: Option<u8>,
-    page: usize,
+    scene_top: usize,
     history: [bool; 2],
     seen: u16,
     reconnecting: bool,
@@ -136,7 +136,7 @@ pub unsafe fn update(a: &App) {
         v.prefs = a.prefs.clone();
         v.autostart = a.autostart;
         v.battery = a.battery;
-        v.page = a.page;
+        v.scene_top = a.scene_top;
         v.history = a.history.available();
         v.seen = a.seen;
         v.reconnecting = a.reconnecting;
@@ -147,7 +147,7 @@ pub unsafe fn update(a: &App) {
         v.speed = a.pointer.speed;
         v.overview = a.overview;
         v.online = a.direct || !a.dev.is_empty();
-        v.exe = a.last_app.clone();
+        v.exe = if a.ctx.window == 0 { String::new() } else { a.last_app.clone() };
         v.blocked = a.blocked;
         v.test = a.test;
         v.guard = a.guard.is_some();
@@ -663,7 +663,7 @@ impl Canvas {
         let Some(id) = v.scene_menu else { return; };
         let add = id == 142;
         let idx = id.saturating_sub(500);
-        let row = 113 + (idx % 10) as i32 * 31;
+        let row = 113 + idx.saturating_sub(v.scene_top).min(9) as i32 * 31;
         let y = if add { 350 } else if row < 308 { row + 32 } else { row - 94 };
         v.remote = false;
         v.hits.clear();
@@ -784,35 +784,25 @@ impl Canvas {
         }
         self.label([153, 28, 46, 24], &battery, 13, true, ink, true);
         v.hits.push((83, [149, 16, 58, 46]));
-        let pages = v.c.scenes.len().div_ceil(10);
-        if pages > 1 && v.edit == 0 {
-            self.btn(v, 46, [17, 79, 34, 30], "‹", BG, BLUE);
-            self.label(
-                [51, 79, 64, 30],
-                &format!("{} / {}", v.page + 1, pages),
-                14,
-                true,
-                INK,
-                true,
-            );
-            self.btn(v, 47, [115, 79, 34, 30], "›", BG, BLUE);
-        } else {
-            self.txt(
-                22,
-                80,
-                128,
-                &format!("我的场景   {}", v.c.scenes.len()),
-                13,
-                SOFT,
-                true,
-            );
+        self.txt(20,80,86,&format!("我的场景 {}",v.c.scenes.len()),13,SOFT,true);
+        if v.c.scenes.len() > 10 && v.edit == 0 {
+            let max = v.c.scenes.len()-10;
+            for (id,x,enabled,icon) in [(46,105,v.scene_top>0,"@\u{e70e}"),(47,130,v.scene_top<max,"@\u{e70d}")] {
+                if enabled { v.hits.push((id,[x,79,24,30])); }
+                if enabled && v.hover == id { self.rect([x,81,24,26],6,TINT); }
+                self.icon([x,79,24,30],icon,12,if enabled {BLUE} else {SOFT});
+            }
+            let size = 3080 / v.c.scenes.len() as i32;
+            let y = 114 + (308-size)*v.scene_top.min(max) as i32/max as i32;
+            self.rect([206,114,3,308],2,BG);
+            self.rect([206,y,3,size],2,duo(0xaabce5,0x536892));
         }
         self.btn(v, 32, [155, 79, 38, 30], "···", BG, SOFT);
         let sel = v.c.selected;
         let first = if v.edit != 0 {
             v.edit.checked_sub(540).unwrap_or(sel).saturating_sub(6)
         } else {
-            v.page * 10
+            v.scene_top
         };
         for (j, i) in (first..v.c.scenes.len())
             .take(if v.edit == 0 { 10 } else { 7 })
@@ -1236,14 +1226,15 @@ fn render_and_check_targets() {
         UI.with_borrow_mut(|v| {
             let extra = v.c.scenes[0].clone();
             v.c.scenes.push(extra);
-            v.page = 1;
+            v.scene_top = 1;
         });
         render(dc);
-        assert_eq!(hit(45 + 125 * 65536), 110);
+        assert_eq!(hit(45 + 125 * 65536), 101);
+        assert_eq!(hit(45 + 404 * 65536), 110);
         assert_eq!(hit(55 + 465 * 65536), 142);
         assert_eq!(hit(154 + 465 * 65536), 142);
-        assert_eq!(hit(32 + 90 * 65536), 46);
-        assert_eq!(hit(185 + 124 * 65536), 510);
+        assert_eq!(hit(116 + 90 * 65536), 46);
+        assert_eq!(hit(185 + 124 * 65536), 501);
         UI.with_borrow_mut(|v| v.scene_menu = Some(142));
         render(dc);
         assert_eq!(hit(80 + 362 * 65536), 141);
@@ -1252,7 +1243,7 @@ fn render_and_check_targets() {
         UI.with_borrow_mut(|v| v.scene_menu = None);
         UI.with_borrow_mut(|v| {
             v.c.scenes.pop();
-            v.page = 0;
+            v.scene_top = 0;
         });
         render(dc);
         assert_eq!(hit(521 + 43 * 65536), 35);

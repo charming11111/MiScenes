@@ -11,16 +11,16 @@
 
 | 版本 | 适合谁 |
 | --- | --- |
-| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta/MiScenes-Setup-0.1-beta-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
-| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta/MiScenes-Single-0.1-beta-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
+| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.2/MiScenes-Setup-0.1-beta-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
+| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.2/MiScenes-Single-0.1-beta-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
 
-只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.1-beta)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
+只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.1-beta.2)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
 
 ![MiScenes 深色界面，添加场景菜单](docs/add-menu.png)
 
 ## 用遥控器做什么
 
-- **自动识别前台应用**。内置抖音、全屏视频、网页、影音、在线长视频、音乐、幻灯片、文档、看图和 Codex 十个场景。也能关闭智能模式，固定使用一个场景。
+- **自动识别前台应用**。内置抖音、全屏视频、网页、影音、在线长视频、音乐、幻灯片、文档、看图和 Codex 十个场景。场景超过十个后可在左栏滚动。点击场景只查看和编辑，切回应用时继续自动匹配。关闭智能模式后再选择场景即可固定。
 - **调整按键**。在「添加场景」里选择空白新建或复制按键，用每行右侧的「⋯」重命名或删除自建场景。选中遥控器按键，点单击、双击或长按，再点「录制映射」，录入一组键盘快捷键、一次鼠标点击或一个滚轮方向，预览后保存。支持撤销和重做，不录制连续宏。
 - **离开书桌操作**。支持鼠标模式、媒体控制、长按连续快进快退和电量显示。抖音网页版中可以滚轮切换视频、查看作者作品并返回。
 - **按住说话**。Codex 中按住话筒键听写，松开停止，检查文字后再短按发送。支持列表导航。应用界面变化可能影响自动操作。
@@ -37,11 +37,11 @@
 
 ## English
 
-MiScenes maps the 12 buttons of a compatible Xiaomi Bluetooth voice remote to Windows controls. It switches profiles with the foreground app or stays on one profile. Use it to browse videos, navigate slides, control playback, move the pointer, or dictate into Codex. The UI is in Simplified Chinese.
+MiScenes maps the 12 buttons of a compatible Xiaomi Bluetooth voice remote to Windows controls. Scroll through profiles and select one to edit without disabling automatic switching. To pin a profile, turn off smart mode and select it. Use it to browse videos, navigate slides, control playback, move the pointer, or dictate into Codex. The UI is in Simplified Chinese.
 
 **Compatibility first.** Only the unit identified at the top has been tested. In Device Manager, open the Bluetooth HID device, choose Properties → Details → Device instance path, and compare the VID, PID and revision. A matching name or case does not guarantee compatibility. Other firmware versions and ARM64 are untested.
 
-1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta/MiScenes-Setup-0.1-beta-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta/MiScenes-Single-0.1-beta-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
+1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.2/MiScenes-Setup-0.1-beta-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.1-beta.2/MiScenes-Single-0.1-beta-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
 2. Pair in Windows Bluetooth settings, wake the remote and confirm the matching device in MiScenes. Allow the original Quarbor installer to bind only that remote. Driver installation may require administrator approval.
 3. For push-to-talk, install [VB-CABLE](https://vb-audio.com/Cable/) separately. Button mapping works without it. The included mSBC decoder needs no FFmpeg. Hold the microphone button in Codex, release to stop, then check the transcript before tapping to send.
 4. Select a remote button, choose single, double or long press, then click 录制映射. Record one keyboard shortcut, mouse button or scroll direction in the capture area. Preview before saving. Multi-step macros are not supported.
@@ -57,4 +57,6 @@ Source available for personal, non-commercial use only. Free redistribution requ
 [License](LICENSE) · [Build and dependencies](BUILD.md) · [Tests](docs/测试记录.md)
 
 Independent project by [charming11111](https://github.com/charming11111). Not affiliated with Xiaomi, OpenAI, Quarbor or VB-Audio.
+
+
 

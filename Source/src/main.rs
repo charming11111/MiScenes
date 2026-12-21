@@ -280,7 +280,8 @@ struct App {
     h: HWND,
     path: PathBuf,
     history: history::History,
-    page: usize,
+    scene_top: usize,
+    scene_wheel: i32,
     reconnecting: bool,
     seen: u16,
     key_id: usize,
@@ -392,11 +393,9 @@ impl App {
         match new.save(&self.path) {
             Ok(()) => {
                 self.history.record(&self.c, &new);
-                self.page = new.selected / 10;
+                self.scene_top = scene_top(self.scene_top, new.scenes.len(), new.selected);
                 self.c = new;
-                if !self.c.auto {
-                    self.blocked = false;
-                }
+                self.blocked = false;
                 self.ctx = Default::default();
                 self.text(18, "已保存 · Ctrl+Z 撤销，Ctrl+Y 重做");
             }
@@ -455,7 +454,7 @@ impl App {
         self.refresh();
     }
     unsafe fn cmd(&mut self, id: usize, _notify: usize) {
-        if !matches!(id, 400..=438 | 450..=454 | 83) {
+        if !matches!(id, 400..=438 | 450..=454 | 46 | 47 | 83) {
             self.picker = None;
         }
         if id == 83 {
@@ -493,7 +492,7 @@ impl App {
                 let redo = id == 45;
                 match self.history.restore(redo, &self.path, &mut self.c) {
                     Ok(true) => {
-                        self.page = self.c.selected / 10;
+                        self.scene_top = scene_top(self.scene_top, self.c.scenes.len(), self.c.selected);
                         self.blocked = false;
                         self.ctx = Default::default();
                         self.refresh();
@@ -518,8 +517,8 @@ impl App {
                 }
             }
             46 | 47 => {
-                let pages = c.scenes.len().div_ceil(10);
-                self.page = (self.page + if id == 46 { pages - 1 } else { 1 }) % pages;
+                self.scene_top = self.scene_top.saturating_add_signed(if id == 46 { -1 } else { 1 })
+                    .min(c.scenes.len().saturating_sub(10));
                 view::update(self);
             }
             42 => self.pointer_mode(!self.pointer.active),
@@ -829,9 +828,19 @@ impl App {
                 DestroyWindow(self.h);
             }
             100..=139 if id - 100 < c.scenes.len() => {
-                c.selected = id - 100;
-                c.auto = false;
-                self.commit(c)
+                c.choose_scene(id - 100);
+                if c.auto {
+                    self.c.selected = c.selected;
+                    self.scene_top = scene_top(self.scene_top, c.scenes.len(), c.selected);
+                    self.blocked = false;
+                    self.ctx = Default::default();
+                    self.temporary_scene = None;
+                    self.g = Default::default();
+                    self.refresh();
+                    self.text(18, "正在编辑场景 · 切回应用后自动匹配，关闭智能模式可固定");
+                } else {
+                    self.commit(c)
+                }
             }
             _ => {}
         }
@@ -972,7 +981,7 @@ impl App {
         self.g = Default::default();
         if let Some(i) = target {
             if self.c.selected != i {
-                self.page = i / 10;
+                self.scene_top = scene_top(self.scene_top, self.c.scenes.len(), i);
             }
             self.c.selected = i;
         }
@@ -1065,7 +1074,7 @@ impl App {
             if self.ctx.window != fg as usize {return;}
             self.c.cycle(a == 18);
             self.temporary_scene=Some(self.ctx.window);
-            self.page=self.c.selected/10;
+            self.scene_top=scene_top(self.scene_top,self.c.scenes.len(),self.c.selected);
             self.blocked=false;
             self.refresh();
             self.text(18,"临时切换 · 更换前台窗口后恢复智能匹配");
@@ -2038,7 +2047,8 @@ fn main() {
             path,
             key_id: 4,
             history: Default::default(),
-            page: c.selected / 10,
+            scene_top: c.selected.saturating_sub(9),
+            scene_wheel: 0,
             reconnecting: false,
             seen: 0,
             ctx: Default::default(),
@@ -2101,6 +2111,21 @@ fn main() {
         }
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, nil(), 0, 0) > 0 {
+            if msg.hwnd == h && msg.message == WM_MOUSEWHEEL && app.editing == 0 && app.guard.is_none()
+                && app.c.scenes.len() > 10 {
+                let mut pt = msg.pt;
+                ScreenToClient(h, &mut pt);
+                if (0..view::px(215)).contains(&pt.x) && (view::px(76)..view::px(425)).contains(&pt.y) {
+                    app.scene_menu = None;
+                    app.scene_wheel += (msg.wParam >> 16) as i16 as i32;
+                    let steps = app.scene_wheel / 120;
+                    app.scene_wheel %= 120;
+                    app.scene_top = app.scene_top.saturating_add_signed(-steps as isize)
+                        .min(app.c.scenes.len().saturating_sub(10));
+                    view::update(&app);
+                    continue;
+                }
+            }
             if msg.hwnd == h && msg.message == WM_KILLFOCUS && app.picker.is_some_and(|p| p.capturing()) {
                 app.cmd(450, 0);
                 view::update(&app);

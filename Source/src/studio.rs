@@ -94,7 +94,7 @@ impl Canvas {
         } else if v.blocked {
             "未匹配应用".into()
         } else if v.exe.is_empty() {
-            "自动匹配".into()
+            "智能模式 · 编辑中".into()
         } else {
             format!("自动匹配  ·  {}", v.exe.trim_end_matches(".exe"))
         };

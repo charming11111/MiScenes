@@ -200,11 +200,13 @@ impl Config {
         if self.selected > index { self.selected -= 1; }
         self.selected = self.selected.min(self.scenes.len() - 1);
     }
+    pub fn choose_scene(&mut self, index: usize) {
+        if index < self.scenes.len() { self.selected = index; }
+    }
     pub fn add_scene(&mut self, name: String, copy_keys: bool) {
         let keys = if copy_keys { self.scenes[self.selected].keys } else { [[0; 3]; 12] };
         self.scenes.push(Scene { name, kind: None, apps: vec![], keys });
         self.selected = self.scenes.len() - 1;
-        self.auto = false;
     }
     pub fn cycle(&mut self, forward: bool) {
         let n = self.scenes.len();
@@ -730,7 +732,7 @@ fn new_and_copy_scene() {
         let old = c.scenes.clone();
         let keys = old[c.selected].keys;
         c.add_scene("自定义测试".into(), copy);
-        assert!(c.valid() && !c.auto);
+        assert!(c.valid() && c.auto);
         assert_eq!(c.selected, old.len());
         assert_eq!(&c.scenes[..c.selected], &old);
         let added = &c.scenes[c.selected];
@@ -754,5 +756,26 @@ fn custom_roundtrip() {
     for a in [39, 0x1000, 0x1010, 0x1851, usize::MAX] {
         c.scenes[0].keys[0][0] = a;
         assert!(!c.valid())
+    }
+}
+
+pub fn scene_top(top: usize, count: usize, selected: usize) -> usize {
+    top.min(selected).max(selected.saturating_sub(9)).min(count.saturating_sub(10))
+}
+#[test]
+fn scroll_follows_selection_and_preserves_mode() {
+    assert_eq!(scene_top(2, 19, 10), 2);
+    assert_eq!(scene_top(2, 19, 1), 1);
+    assert_eq!(scene_top(0, 40, 39), 30);
+    assert_eq!(scene_top(10, 11, 10), 1);
+    assert_eq!(scene_top(4, 5, 3), 0);
+    for auto in [true, false] {
+        let mut c = Config::default();
+        c.auto = auto;
+        c.add_scene("测试".into(), false);
+        assert_eq!(c.auto, auto);
+        c.choose_scene(1);
+        assert_eq!(c.selected, 1);
+        assert_eq!(c.auto, auto);
     }
 }
