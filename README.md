@@ -1,8 +1,8 @@
 # MiScenes · 0.8 Beta 2
 
-**0.8 Beta 2 本地测试版** · 在「设置 → 常规」打开应用适配中心或自定义快捷面板。网站关联依据前台标题，指定播放中规则后才查询系统媒体会话。微信、豆包可选择聊天阅读模板。下方下载链接仍指向已发布的 0.7 Beta 2。
+**0.8 Beta 2 测试版** · 在「设置 → 常规」打开应用适配中心或自定义快捷面板。网站关联依据前台标题，指定播放中规则后才查询系统媒体会话。微信、豆包可选择聊天阅读模板。[测试记录与下一阶段规划](TESTING.md)
 
-**0.8 Beta 2 local preview** · Open Settings → General for app and site rules or the nine-tile quick panel. Site detection uses the foreground title. Playing rules additionally require a matching Windows media session. Download links below still point to the published 0.7 Beta 2.
+**0.8 Beta 2 release** · Open Settings → General for app and site rules or the nine-tile quick panel. Site detection uses the foreground title. Playback rules check Windows media sessions and browser audio indicators. [Test coverage and roadmap (Chinese)](TESTING.md)
 
 [历史版本 / All releases](https://github.com/charming11111/MiScenes/releases)
 
@@ -25,10 +25,10 @@ Voice cues play through the default speakers. Keep CABLE Input and CABLE Output 
 
 | 版本 | 适合谁 |
 | --- | --- |
-| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.7-beta.2/MiScenes-Setup-0.7-beta.2-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
-| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.7-beta.2/MiScenes-Single-0.7-beta.2-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
+| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.8-beta.2/MiScenes-Setup-0.8-beta.2-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
+| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.8-beta.2/MiScenes-Single-0.8-beta.2-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
 
-只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.7-beta.2)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
+只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.8-beta.2)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
 
 ![MiScenes 深色界面，添加场景菜单](docs/add-menu.png)
 
@@ -57,7 +57,7 @@ MiScenes maps the 12 buttons of a compatible Xiaomi Bluetooth voice remote to Wi
 
 **Compatibility first.** Only the unit identified at the top has been tested. In Device Manager, open the Bluetooth HID device, choose Properties → Details → Device instance path, and compare the VID, PID and revision. A matching name or case does not guarantee compatibility. Other firmware versions and ARM64 are untested.
 
-1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.7-beta.2/MiScenes-Setup-0.7-beta.2-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.7-beta.2/MiScenes-Single-0.7-beta.2-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
+1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.8-beta.2/MiScenes-Setup-0.8-beta.2-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.8-beta.2/MiScenes-Single-0.8-beta.2-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
 2. Pair in Windows Bluetooth settings, wake the remote and confirm the matching device in MiScenes. Allow the original Quarbor installer to bind only that remote. Driver installation may require administrator approval.
 3. For push-to-talk, install [VB-CABLE](https://vb-audio.com/Cable/) separately. Button mapping works without it. The included mSBC decoder needs no FFmpeg. Hold the microphone button in Codex, release to stop, then check the transcript before tapping to send.
 4. Select a remote button, choose single, double or long press, then click 录制映射. Record one keyboard shortcut, mouse button or scroll direction in the capture area. Preview before saving. Use 启动应用 to pick an installed or running app or type an EXE path. Choose 组合操作 to chain actions, reuse the previous desktop app, reorder or disable steps, and test individual steps or the entire sequence. Global bindings override the same gesture across scenes. Tests perform real actions. Only import trusted configurations.
@@ -84,7 +84,7 @@ Independent project by [charming11111](https://github.com/charming11111). Not af
 
 Settings → About shows the developer, project, license and feedback links. Automatic checks query the public GitHub releases list, including pre-releases, at most once every 24 hours by default. You can disable them or check manually. Updates are notification-only. No device bindings, profiles or recordings are sent.
 
-## 0.7 Beta 2 使用要点
+## 使用要点
 
 - 遥控器直连时，如果菜单键长按未分配，长按菜单打开快捷面板。方向键选「元素导航」，按 OK 进入，再用方向键移动蓝框，OK 操作，返回退出。自绘界面可能没有可识别控件。
 - 在「语音中心」检查虚拟通道、试录和本机回放。开始音播放期间先缓存遥控器语音，松开后等缓冲送完。第三方输入程序需要在本机安装并核对快捷键，版本差异可能导致不可用。
