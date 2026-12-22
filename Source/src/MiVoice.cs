@@ -543,6 +543,11 @@ class MiVoice {
     static ManualResetEvent released=new ManualResetEvent(false);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     static int Main(string[] args){
+        if(args.Length>0&&args[0].StartsWith("--flow-")){
+            SetProcessDPIAware();int flowRc=2;
+            var editor=new Thread(()=>{flowRc=FlowWindow.MainFlow(args);});
+            editor.SetApartmentState(ApartmentState.STA);editor.Start();editor.Join();return flowRc;
+        }
         if(args.Length==1&&(args[0]=="--apps"||args[0]=="--volume")){
             SetProcessDPIAware();
             var ui=new Thread(()=>{if(args[0]=="--apps")MicApps.Edit();else MicTone.Edit();});
@@ -625,10 +630,22 @@ class MiVoice {
             var exe=Process.GetProcessById(owner).ProcessName.ToLowerInvariant();
             A root=null;
             if(exe!="codex"&&exe!="chatgpt")return 2;
+            if(args.Length==3&&args[1]=="--activate-window"){
+                if(GetForegroundWindow()!=new IntPtr(long.Parse(args[2])))return 2;
+                return FlowWindow.FocusWindow(h)?0:2;
+            }
             if(args.Length!=2)return 2;
             if(args[1]!="--remote")root=A.FromHandle(h);
             if(args[1]=="--rows"||args[1]=="--prev"||args[1]=="--next"||args[1]=="--toggle")return Navigate(root,h,args[1]);
             if(args[1]=="--erase"||args[1]=="--erase-panel")return EraseDraft(root,h,args[1]=="--erase-panel");
+            if(args[1]=="--focus-editor"){
+                for(int n=0;n<6&&GetForegroundWindow()==h;n++){
+                    A send;var ed=Editor(root,Find(root,false,out send));
+                    if(ed!=null&&GetForegroundWindow()==h){ed.SetFocus();Thread.Sleep(40);if(ed.Current.HasKeyboardFocus)return 0;}
+                    Thread.Sleep(100);
+                }
+                return 2;
+            }
             if(args[1]=="--probe"){Console.WriteLine("context={0} collapsed={1}",Conversation(root).Length>0,Collapsed(root));A send;var mic=Find(root,false,out send);Console.WriteLine("found={0} popup={1} editor={2}",mic!=null,popup,Editor(root,mic)!=null);return 0;}
             if(args[1]=="--confirm"||args[1]=="--panel"){popup=args[1]=="--panel";
             var timer=Stopwatch.StartNew();

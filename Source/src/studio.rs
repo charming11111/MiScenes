@@ -191,13 +191,13 @@ impl Canvas {
             INK,
         );
         self.rect([495, 170, 366, 1], 0, LINE);
-        let keys = v.c.scenes[s].keys[k];
+        let keys = v.c.mapped(k);
         let repeat = v.direct && matches!(k, 9 | 10) && matches!(keys, [6 | 7 | 20 | 21, 0, 0]);
         let lock = k == 11 && keys == [0; 3] && !v.prefs.disable_lock && v.direct;
         let start = if keys == [35, 0, 0] {
             340
         } else if lock {
-            1500
+            crate::LOCK_MS as u64
         } else if repeat && keys[0] >= 20 {
             420
         } else if repeat || is_seek(keys) {
@@ -253,15 +253,17 @@ impl Canvas {
             self.txt(552, y + 6, 80, name, 15, INK, true);
             self.txt(552, y + 28, 88, &hints[i], 12, SOFT, false);
             let a = keys[i];
-            let custom = action_name(a);
+            let custom = if v.c.global[k][i]!=0{format!("全局 · {}",v.c.label(a))}else{v.c.label(a)};
             let text = match (i, a) {
+                _ if v.c.global[k][i]!=0=>&custom,
+                (0,0) if k==6 && v.prefs.home_codex=>"唤起 Codex",
                 (0, _)
-                    if k == 11 && v.direct && keys == [0; 3] && v.c.scenes[s].kind == Some(9) =>
+                    if k == 11 && v.direct && keys == [0; 3] =>
                 {
                     "静音 / 恢复"
                 }
                 (2, _) if keys == [35, 0, 0] => "按住连续退格",
-                (2, _) if lock => "松开锁屏（全局）",
+                (2, _) if lock => "按满 2 秒锁屏",
                 (2, _) if repeat => {
                     if keys[0] >= 20 {
                         "连续滚动"
@@ -336,6 +338,7 @@ const GROUPS: [&[usize]; 3] = [
 ];
 #[derive(Clone, Copy)]
 pub struct Picker {
+    pub global:bool,
     pub slot: usize,
     pub recording: bool,
     pub pending: Option<usize>,
@@ -344,7 +347,7 @@ pub struct Picker {
 impl Picker {
     pub fn new(slot: usize, action: usize) -> Self {
         Self {
-            slot,
+            slot,global:false,
             action: if action >= ACT.len() { 0 } else { action },
             recording: false,
             pending: None,
@@ -377,9 +380,9 @@ impl Canvas {
     pub(super) unsafe fn picker(&self, v: &mut View, p: Picker) {
         if p.capturing() {
             let scene = &v.c.scenes[v.c.selected];
-            let old = action_name(scene.keys[v.key][p.slot]);
+            let old=v.c.label(if p.global{v.c.global[v.key][p.slot]}else{scene.keys[v.key][p.slot]});
             self.txt(240,20,220,"录制映射",23,INK,true);
-            self.txt(241,53,624,&format!("{}   /   仅在本窗口录制一组操作，按 Esc 取消",scene.name),14,SOFT,false);
+            self.txt(241,53,624,&format!("{}   /   仅在本窗口录制一组操作，按 Esc 取消",if p.global{"全局"}else{&scene.name}),14,SOFT,false);
             self.rect([238,102,641,347],19,WHITE);
             self.txt(263,122,278,"目标按键",14,SOFT,true);
             self.txt(263,160,270,&format!("{}键",KEYS[v.key]),21,INK,true);
@@ -412,12 +415,12 @@ impl Canvas {
             INK,
             true,
         );
-        let current = v.c.scenes[v.c.selected].keys[v.key][p.slot];
-        let hint = format!("当前 · {}    选择后自动保存", action_name(current));
-        self.txt(235, 42, 345, &hint, 13, SOFT, false);
-        self.action(v, 451, [590, 21, 155, 39], "录制映射", "@\u{e765}", true);
-        self.action(v, 450, [756, 21, 125, 39], "返回", "@\u{e72b}", false);
-        let old = v.c.scenes[v.c.selected].keys[v.key][p.slot];
+        let old=if p.global{v.c.global[v.key][p.slot]}else{v.c.scenes[v.c.selected].keys[v.key][p.slot]};
+        self.txt(235,42,238,&format!("当前 · {}",v.c.label(old)),13,SOFT,false);
+        self.btn(v,455,[461,20,108,40],"启动应用",TINT,BLUE);
+        self.btn(v,456,[576,20,108,40],"组合操作",TINT,BLUE);
+        self.btn(v,451,[691,20,108,40],"录制映射",TINT,BLUE);
+        self.btn(v,450,[806,20,75,40],"返回",TINT,BLUE);
         for (col, group) in GROUPS.iter().enumerate() {
             let x = 232 + col as i32 * 221;
             let accent = [
@@ -437,7 +440,7 @@ impl Canvas {
                 true,
             );
             for (row, &idx) in group.iter().enumerate() {
-                if (idx == 35 && (v.key != 7 || p.slot != 0))
+                if (p.global && !matches!(idx,0..=17|20..=26|36..=38)) || (idx == 35 && (v.key != 7 || p.slot != 0))
                     || (idx == 29 && (v.key != 5 || p.slot != 0))
                     || idx == 28 && (v.key != 5 || p.slot != 2)
                 {
@@ -470,15 +473,8 @@ impl Canvas {
                 }
             }
         }
-        self.txt(
-            234,
-            521,
-            642,
-            "方向键移动  ·  Enter 确认  ·  对勾表示当前动作",
-            13,
-            SOFT,
-            false,
-        );
+        self.btn(v,457,[232,519,165,36],if p.global{"编辑范围 · 全局"}else{"编辑范围 · 当前场景"},TINT,BLUE);
+        self.txt(407,528,476,if p.global{"全局优先 · 选“不追加动作”恢复各场景原映射"}else if v.c.global[v.key][p.slot]!=0{"全局映射已覆盖此手势 · 点击左侧切换编辑范围"}else{"点击左侧切换范围 · 仅覆盖当前手势"},13,SOFT,false);
     }
 }
 #[test]

@@ -20,6 +20,8 @@ pub struct Prefs {
     pub disable_lock: bool,
     pub computer_mic: bool,
     pub silent_mic: bool,
+    pub home_codex:bool,
+    pub voice_codex:bool,
     pub disable_updates: bool,
 }
 fn default_theme() -> usize {
@@ -172,6 +174,8 @@ impl App {
             96..=98 => next.theme = id - 96,
             99 => next.allow_edit = !next.allow_edit,
             304 => next.quiet_battery = !next.quiet_battery,
+            320=>next.home_codex=!next.home_codex,
+            321=>next.voice_codex=!next.voice_codex,
             311 => next.disable_updates = !next.disable_updates,
             307 => next.computer_mic = !next.computer_mic,
             309 => next.silent_mic = !next.silent_mic,
@@ -314,6 +318,7 @@ impl App {
         }
         match read_scenes(&path) {
             Ok(mut c) => {
+                if !c.flows.is_empty() && MessageBoxW(self.h,w("此配置包含能启动程序和发送快捷键的自动操作。仅导入你信任并已检查的配置。继续吗？").as_ptr(),w("自动操作").as_ptr(),MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES{return}
                 if self.direct {
                     c.codes = self.c.codes;
                 }

@@ -1,0 +1,225 @@
+use super::*;
+use std::io::Write;
+use std::os::windows::process::CommandExt;
+use std::process::{Command,Stdio};
+use std::sync::atomic::{AtomicBool,Ordering};
+pub const DONE:u32=WM_APP+49;
+pub const WAKE:usize=0x3000;
+pub const HOME:usize=0x3001;
+pub const BASE:usize=0x4000;
+static EDITING:AtomicBool=AtomicBool::new(false);
+pub fn editing()->bool{EDITING.load(Ordering::Acquire)}
+#[derive(Clone,Debug,PartialEq,serde::Deserialize,serde::Serialize)]
+pub struct Flow{pub name:String,pub steps:Vec<Step>}
+#[derive(Clone,Debug,PartialEq,serde::Deserialize,serde::Serialize)]
+pub struct Step{kind:String,value:String,app:String,#[serde(default)] disabled:bool}
+impl Flow{
+    pub fn valid(&self)->bool{
+        !self.name.trim().is_empty() && self.name.chars().count()<=20 && !self.name.chars().any(char::is_control)
+        && (1..=32).contains(&self.steps.len()) && self.steps.iter().all(|s|
+        matches!(s.kind.as_str(),"app"|"file"|"folder"|"url"|"delay"|"keys"|"volume"|"wait"|"play")
+        && s.value.len()<=8192&&s.app.len()<=4096&&!s.value.chars().chain(s.app.chars()).any(char::is_control))
+    }
+}
+impl Config{
+    pub fn mapped(&self,key:usize)->[usize;3]{
+        let mut a=self.scenes[self.selected].keys[key];
+        for (slot,g) in self.global[key].iter().enumerate(){if *g!=0{a[slot]=*g;}}
+        a
+    }
+    pub fn label(&self,a:usize)->String{
+        self.flows.get(&a).map(|f|f.name.clone()).unwrap_or_else(||action_name(a))
+    }
+    pub fn prune(&mut self){
+        let mut used=std::collections::BTreeSet::new();
+        for row in self.global.iter().chain(self.scenes.iter().flat_map(|s|s.keys.iter())){used.extend(row.iter().copied());}
+        self.flows.retain(|k,_|used.contains(k));
+    }
+}
+static QUEUE:std::sync::Mutex<Vec<Reply>>=std::sync::Mutex::new(Vec::new());
+type Edit=(usize,usize,usize,bool);
+struct Reply{run:bool,edit:Option<Edit>,ok:bool,msg:String}
+unsafe extern "system" fn find_codex(h:HWND,out:isize)->i32{
+    use windows_sys::Win32::System::Threading::*;
+    if IsWindowVisible(h)==0||GetWindowTextLengthW(h)==0||!GetWindow(h,GW_OWNER).is_null(){return 1}
+    let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
+    let p=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid);
+    if p.is_null(){return 1}
+    let mut path=[0;1024];let mut n=1024;
+    let ok=QueryFullProcessImageNameW(p,0,path.as_mut_ptr(),&mut n);CloseHandle(p);
+    if ok!=0{
+        let s=String::from_utf16_lossy(&path[..n as usize]).to_lowercase();
+        if s.ends_with("\\codex.exe")||s.ends_with("\\chatgpt.exe")&&s.contains("\\openai.codex_"){
+            *(out as *mut HWND)=h;return 0
+        }
+    }
+    1
+}
+fn log_focus(msg:&str){
+    use std::fs::OpenOptions;
+    if std::env::var_os("MISCENES_FOCUS_TEST").is_some(){
+        if let Ok(mut f)=OpenOptions::new().append(true).create(true).open(std::env::temp_dir().join("MiScenes-focus-test02.txt")){
+            let _=writeln!(f,"{}",msg);
+        }
+    }
+}
+impl App{
+    unsafe fn operation_notice(&self,text:&str){
+        if !self.prefs.hide_osd{view::osd::notice(text);}
+    }
+    pub(super) unsafe fn recall(&mut self,talk:bool){
+        let mut h:HWND=nil();
+        EnumWindows(Some(find_codex),&mut h as *mut _ as isize);
+        log_focus(&format!("request foreground={:?} codex={:?} talk={}",GetForegroundWindow(),h,talk));
+        if h.is_null(){self.text(18,"请先打开 Codex 窗口");self.operation_notice("请先打开 Codex");return}
+        let from=GetForegroundWindow() as usize;
+        if IsIconic(h)!=0{ShowWindowAsync(h,SW_RESTORE);}
+        if GetForegroundWindow()!=h && SetForegroundWindow(h)==0{
+            // Explicit remote command, just like a task switch. Verify before UIA or audio.
+            SwitchToThisWindow(h,1);
+            log_focus("foreground declined");
+        }
+        self.recall_target=Some((h as usize,talk,Instant::now(),from,false));
+        SetTimer(self.h,64,35,None);
+    }
+    pub(super) unsafe fn recall_tick(&mut self){
+        let Some((target,talk,t,from,retried))=self.recall_target else{return};
+        if t.elapsed().as_millis()<1400 && (GetForegroundWindow() as usize!=target||IsIconic(target as HWND)!=0){
+            if !retried&&t.elapsed().as_millis()>100&&GetForegroundWindow() as usize==from{
+                self.recall_target=Some((target,talk,t,from,true));
+                self.flow_process(vec![target.to_string(),"--activate-window".into(),from.to_string()],String::new(),None);
+            }
+            return
+        }
+        KillTimer(self.h,64);self.recall_target=None;
+        log_focus(&format!("result={:?} ms={}",GetForegroundWindow(),t.elapsed().as_millis()));
+        if self.paused||self.test||self.pointer.active||self.guard.is_some()||self.learn.is_some()||editing(){return}
+        if GetForegroundWindow() as usize!=target{self.operation_notice("未能切换到 Codex");return}
+        self.sync();
+        if self.ctx.window!=target||!matches!(self.ctx.exe.as_str(),"codex.exe"|"chatgpt.exe"){return}
+        self.started_for=target;
+        if talk{
+            if self.pressed.contains(&self.c.codes[5]){self.act(28,5);}
+        }else{
+            self.home_session=target;
+            self.flow_process(vec![target.to_string(),"--focus-editor".into()],String::new(),None);
+        }
+    }
+    pub(super) fn mapped_keys(&self,k:usize)->[usize;3]{
+        let mut keys=self.c.mapped(k);
+        if self.direct&&k==6&&self.prefs.home_codex&&keys[0]==0{keys[0]=HOME;}
+        if self.direct&&k==5&&(self.prefs.voice_codex||(self.home_session!=0&&self.home_session==self.ctx.window&&self.prefs.home_codex))&&self.c.global[5][2]==0{
+            if matches!(self.ctx.exe.as_str(),"chatgpt.exe"|"codex.exe"){
+                keys[2]=28;
+                if self.c.scenes[self.c.selected].kind!=Some(9)&&self.c.global[5][0]==0{keys[0]=29;}
+            }else{keys[2]=WAKE;}
+        }
+        keys
+    }
+    pub(super) fn effective(&self,k:usize)->[usize;3]{
+        if self.guard.is_some(){return safe_keys(k)}
+        let keys=self.mapped_keys(k);
+        if self.c.auto&&self.blocked&&unsafe{GetForegroundWindow()}!=self.h{
+            let mut fallback=if self.direct&&matches!(k,8..=10){smart::direct_fallback(k)}else{[0;3]};
+            for j in 0..3{
+                if self.c.global[k][j]!=0||matches!(keys[j],HOME|WAKE|26){fallback[j]=keys[j];}
+            }
+            return fallback
+        }
+        keys
+    }
+    pub(super) unsafe fn edit_flow(&mut self,app:bool){
+        let Some(p)=self.picker else{return};
+        let k=self.key();let slot=p.slot;let i=self.c.selected;
+        let id=if p.global{self.c.global[k][slot]}else{self.c.scenes[i].keys[k][slot]};
+        let data=self.c.flows.get(&id).map(|f|serde_json::to_string(f).unwrap()).unwrap_or_default();
+        let caption=format!("{} · {} · {}",if p.global{"全局"}else{&self.c.scenes[i].name},KEYS[k],["单击","双击","长按"][slot]);
+        self.picker=None;self.g=Default::default();
+        EDITING.store(true,Ordering::Release);
+        EnableWindow(self.h,0);
+        self.flow_process(vec!["--flow-edit".into(),if app{"app"}else{"sequence"}.into(),caption],data,Some((i,k,slot,p.global)));
+    }
+    unsafe fn flow_process(&self,args:Vec<String>,data:String,edit:Option<Edit>){
+        let path=self.path.with_file_name("MiVoice.exe");let window=self.h as usize;
+        std::thread::spawn(move||{
+            let r=(||->std::io::Result<_>{
+                let mut p=Command::new(path).args(&args).creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+                let _=AllowSetForegroundWindow(p.id());
+                p.stdin.take().unwrap().write_all(data.as_bytes())?;
+                p.wait_with_output()
+            })();
+            let (ok,msg)=match r{Ok(o)=>(o.status.success(),String::from_utf8_lossy(&o.stdout).into_owned()),Err(e)=>(false,e.to_string())};
+            QUEUE.lock().unwrap().push(Reply{run:args[0]=="--flow-run",edit,ok,msg});
+            PostMessageW(window as HWND,DONE,0,0);
+        });
+    }
+    pub(super) unsafe fn flow_done(&mut self){
+        let Some(Reply{run,edit,ok,msg})=QUEUE.lock().unwrap().pop() else{return};
+        if edit.is_some(){EnableWindow(self.h,1);SetForegroundWindow(self.h);EDITING.store(false,Ordering::Release);}
+        if run{self.operation_notice(if ok{"操作已完成"}else{"操作失败，请检查映射"});}
+        if !ok{self.text(18,if msg.is_empty(){"操作未完成，请检查目标窗口或稍后再试"}else{&msg});return}
+        if let Some((i,k,j,global))=edit{
+            if msg.is_empty(){return}
+            let Ok(f)=serde_json::from_str::<Flow>(&msg) else{return};
+            if !f.valid()||i>=self.c.scenes.len(){return}
+            let mut c=self.c.clone();
+            let id=(BASE..BASE+2048).find(|x|!c.flows.contains_key(x)).unwrap();
+            c.flows.insert(id,f);
+            if global{c.global[k][j]=id;}else{c.scenes[i].keys[k][j]=id;}
+            self.commit(c);
+        }
+    }
+    pub(super) unsafe fn run_flow(&self,id:usize,h:HWND){
+        if let Some(f)=self.c.flows.get(&id){
+            self.flow_process(vec!["--flow-run".into(),(h as usize).to_string()],serde_json::to_string(f).unwrap(),None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn global_preserves_local_and_copied_steps(){
+        let mut c=Config::default();
+        let original=c.scenes[0].keys[6];
+        c.global[6][0]=BASE;
+        assert!(!c.valid());
+        c.flows.insert(BASE,Flow{name:"浏览器".into(),steps:vec![Step{kind:"url".into(),value:"https://example.org".into(),app:String::new(),disabled:false}]});
+        assert!(c.valid());
+        let mut c:Config=serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(c.mapped(6),[BASE,original[1],original[2]]);
+        c.scenes[1].keys[1][1]=BASE;
+        c.global[6][0]=0;c.prune();assert_eq!(c.mapped(6),original);assert_eq!(c.flows.len(),1);
+        c.scenes[1].keys[1][1]=0;c.prune();assert!(c.flows.is_empty());
+    }
+    #[test]
+    fn home_and_voice_gestures(){
+        let mut g=Gesture::default();
+        for (row,hold) in [([HOME,0,26],26),([8,0,WAKE],WAKE)]{
+            assert_eq!(g.input(0,Some(true),row,false),None);
+            assert_eq!(g.input(90,Some(false),row,false),Some(row[0]));
+            assert_eq!(g.input(200,Some(true),row,false),None);
+            assert_eq!(g.input(1200,None,row,false),Some(hold));
+            assert_eq!(g.input(1250,Some(false),row,false),None);
+        }
+    }
+    #[test]
+    #[ignore]
+    fn live_codex(){
+        unsafe{
+            let mut h:HWND=nil();EnumWindows(Some(find_codex),&mut h as *mut _ as isize);
+            assert!(!h.is_null());println!("Codex window {}",h as usize);
+        }
+    }
+}
+
+#[test]
+fn flow_compatibility(){
+    let old=r#"{"name":"旧操作","steps":[{"kind":"delay","value":"300","app":""}]}"#;
+    let mut f:Flow=serde_json::from_str(old).unwrap();
+    assert!(!f.steps[0].disabled);
+    f.steps[0].disabled=true;
+    f.steps.push(Step{kind:"url".into(),value:"https://example.org".into(),app:"@previous".into(),disabled:false});
+    assert_eq!(f,serde_json::from_slice(&serde_json::to_vec(&f).unwrap()).unwrap());
+}

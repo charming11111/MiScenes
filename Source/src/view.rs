@@ -521,7 +521,7 @@ impl Canvas {
                 246,
                 524,
                 490,
-                "电源键按住 1.5 秒后松开锁屏 · 自定义电源键优先",
+                "电源键按满 2 秒立即锁屏 · 自定义电源键优先",
                 13,
                 SOFT,
                 false,
@@ -616,6 +616,8 @@ impl Canvas {
         self.txt(245, 72, 280, "启动与窗口", 15, SOFT, true);
         self.rect([244, 108, 635, 180], 16, WHITE);
         self.txt(245, 286, 320, "语音、鼠标与提示", 15, SOFT, true);
+        self.btn(v,320,[445,287,198,29],if v.prefs.home_codex{"主页唤起 Codex · 开"}else{"主页唤起 Codex · 关"},TINT,BLUE);
+        self.btn(v,321,[650,287,226,29],if v.prefs.voice_codex{"长按话筒唤起 Codex · 开"}else{"长按话筒唤起 Codex · 关"},TINT,BLUE);
         self.rect([244, 318, 635, 240], 16, WHITE);
         for (i, (name, help, value)) in [
             ("开机自启", "登录当前 Windows 账户时启动", v.autostart),
@@ -630,8 +632,8 @@ impl Canvas {
                 Some(v.prefs.exit),
             ),
             (
-                "鼠标模式提示",
-                "切换时在屏幕下方显示状态",
+                "操作提示",
+                "鼠标模式、Codex 唤起异常和组合操作共用浮窗",
                 Some(!v.prefs.hide_osd),
             ),
         ]
@@ -1037,10 +1039,10 @@ impl Canvas {
                     self.rect(r, 8, duo(0xf6f8fe, 0x1b2439))
                 }
                 self.txt(264, y, 96, KEYS[k], 14, BLUE, true);
-                let actions = v.c.scenes[sel].keys[k];
+                let actions = v.c.mapped(k);
                 for (j, x) in [368, 559, 714].into_iter().enumerate() {
                     let act = actions[j];
-                    let custom = action_name(act);
+                    let custom = v.c.label(act);
                     let repeat = v.direct
                         && j == 2
                         && matches!(k, 9 | 10)
@@ -1049,7 +1051,6 @@ impl Canvas {
                         && j == 0
                         && v.direct
                         && actions == [0; 3]
-                        && v.c.scenes[sel].kind == Some(9)
                     {
                         "静音 / 恢复"
                     } else if j == 2 && actions == [35, 0, 0] {
@@ -1060,7 +1061,7 @@ impl Canvas {
                         && actions == [0; 3]
                         && !v.prefs.disable_lock
                     {
-                        "锁屏 · 1.5 秒"
+                        "锁屏 · 2 秒"
                     } else if j == 2 && is_seek(actions) {
                         if act == 4 {
                             "连续快退"
@@ -1197,6 +1198,8 @@ fn render_and_check_targets() {
         render(dc);
         GdiFlush();
         assert_eq!(hit(780 + 122 * 65536), 71);
+        assert_eq!(hit(540 + 301*65536),320);
+        assert_eq!(hit(721 + 301*65536),321);
         assert_ne!(hit(343 + 230 * 65536), 204);
         fs::write(
             ".build/prefs.bgra",
@@ -1241,7 +1244,8 @@ fn render_and_check_targets() {
         render(dc);
         GdiFlush();
         assert_eq!(hit(533 + 146 * 65536), 401);
-        assert_eq!(hit(650 + 35 * 65536), 451);
+        for (x,id) in [(498,455),(650,456),(715,451),(840,450)]{assert_eq!(hit(x + 35 * 65536),id);}
+        assert_eq!(hit(320+535*65536),457);
         assert_ne!(hit(343 + 230 * 65536), 204);
         fs::write(
             ".build/picker.bgra",

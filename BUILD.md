@@ -1,4 +1,4 @@
-# Build MiScenes 0.1 Beta
+# Build MiScenes 0.2 Beta 1
 
 Use a clean checkout on Windows x64. Run the following commands from the repository root in PowerShell 7 with a Windows x64 developer environment.
 

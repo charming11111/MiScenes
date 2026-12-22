@@ -72,6 +72,10 @@ pub struct Scene {
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Config {
     #[serde(default)]
+    pub global:[[usize;3];12],
+    #[serde(default)]
+    pub flows:std::collections::BTreeMap<usize,crate::flows::Flow>,
+    #[serde(default)]
     pub auto: bool,
     #[serde(default)]
     pub smart_ready: bool,
@@ -152,6 +156,7 @@ impl Default for Config {
             smart_ready: false,
             calibrated: false,
             selected: 0,
+            global:Default::default(),flows:Default::default(),
             scenes: vec![video, Self::fullscreen(), web, media],
             codes: [38, 40, 37, 39, 13, 93, 36, 166, 0, 175, 174, 95],
         }
@@ -174,6 +179,8 @@ impl Config {
     }
     pub fn valid(&self) -> bool {
         self.selected < self.scenes.len()
+            && self.flows.len()<=1476 && self.flows.iter().all(|(id,f)| (crate::flows::BASE..crate::flows::BASE+2048).contains(id)&&f.valid())
+            && self.global.iter().flatten().all(|&a| a==0 || self.flows.contains_key(&a) || shortcut(a).is_some() || matches!(a,1..=17|20..=26|36..=38))
             && self.scenes.len() <= 40
             && self.scenes.iter().enumerate().all(|(i, s)| {
                 !s.name.trim().is_empty()
@@ -183,7 +190,7 @@ impl Config {
                     && s.keys
                         .iter()
                         .flatten()
-                        .all(|&a| a < ACT.len() || shortcut(a).is_some())
+                        .all(|&a| a < ACT.len() || shortcut(a).is_some() || self.flows.contains_key(&a))
             })
             && self
                 .codes
@@ -218,6 +225,7 @@ impl Config {
                 "请使用唯一的场景名称（1–24 字），最多 40 个场景",
             ));
         }
+        if serde_json::to_vec_pretty(self)?.len()>1024*1024{return Err(io::Error::other("映射超过 1 MB"));}
         save_json(self, p)
     }
 }

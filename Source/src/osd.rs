@@ -48,7 +48,7 @@ fn cover(x: f32, y: f32, hx: f32, hy: f32, r: f32) -> f32 {
     (r + 0.5 - a.max(0.).hypot(b.max(0.)) - a.max(b).min(0.)).clamp(0., 1.)
 }
 impl Surface {
-    unsafe fn new(on: bool, dpi: u32, area: RECT, light: bool) -> Option<Self> {
+    unsafe fn new(on: bool, notice: Option<&str>, dpi: u32, area: RECT, light: bool) -> Option<Self> {
         let scale = dpi as f32 / 120.;
         let px = |v: f32| (v * scale).round() as i32;
         let (width, height) = (px(240.), px(60.));
@@ -105,7 +105,11 @@ impl Surface {
         DeleteObject(brush);
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, if light { 0x1a1a1a } else { 0xffffff });
-        for (face, txt, sz, x, wide) in [
+        let parts = if let Some(message) = notice {
+            [("Segoe Fluent Icons", "\u{e946}", 18., 14., 24.),
+             ("Microsoft YaHei UI", message, 16., 39., 189.),
+             ("", "", 0., 0., 0.)]
+        } else { [
             ("Segoe Fluent Icons", "\u{e962}", 18., 14., 24.),
             ("Microsoft YaHei UI", "鼠标模式", 17., 43., 78.),
             (
@@ -115,7 +119,9 @@ impl Surface {
                 132.,
                 28.,
             ),
-        ] {
+        ] };
+        for (face, txt, sz, x, wide) in parts {
+            if txt.is_empty() {continue}
             let font = CreateFontW(
                 -px(sz),
                 0,
@@ -144,7 +150,7 @@ impl Surface {
                 w(txt).as_mut_ptr(),
                 -1,
                 &mut rect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
             );
             SelectObject(dc, prev);
             DeleteObject(font);
@@ -162,6 +168,11 @@ impl Surface {
                 10. * scale,
             );
 
+            if notice.is_some(){
+                for channel in &mut p[..3]{*channel=(*channel as f32*alpha).round() as u8;}
+                p[3]=(alpha*255.).round() as u8;
+                continue;
+            }
             let (tx, ty) = (x - 196. * scale, y - 30. * scale);
             let track = cover(tx, ty, 26. * scale, 12.5 * scale, 12.5 * scale);
             let inside = if on {
@@ -191,7 +202,7 @@ impl Surface {
             p[3] = (alpha * 255.).round() as u8;
         }
         #[cfg(test)]
-        if dpi == 120 && !light {
+        if dpi == 120 && !light && notice.is_none() {
             std::fs::create_dir_all(".build").unwrap();
             std::fs::write(format!(".build/osd-{on}.bgra"), pixels).unwrap();
         }
@@ -239,14 +250,16 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, a: usize, b: isize) -> isi
         _ => DefWindowProcW(h, m, a, b),
     }
 }
-pub(crate) unsafe fn show(on: bool) {
+pub(crate) unsafe fn show(on: bool) { display(on,None); }
+pub(crate) unsafe fn notice(text:&str) { display(false,Some(text)); }
+unsafe fn display(on:bool, notice:Option<&str>) {
     let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    show_at_scale(on);
+    show_at_scale(on,notice);
     if !prev.is_null() {
         SetThreadDpiAwarenessContext(prev);
     }
 }
-unsafe fn show_at_scale(on: bool) {
+unsafe fn show_at_scale(on: bool, notice:Option<&str>) {
     let mut h = PANEL.get();
     if h.is_null() {
         let cls = w("MiScenesModeOSD");
@@ -285,7 +298,7 @@ unsafe fn show_at_scale(on: bool) {
     }
     let (mut dx, mut dy) = (96, 96);
     GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-    let Some(s) = Surface::new(on, dx.clamp(96, 768), mi.rcWork, light_theme()) else {
+    let Some(s) = Surface::new(on, notice, dx.clamp(96, 768), mi.rcWork, light_theme()) else {
         return;
     };
     if !s.present(h, 255) {
@@ -306,8 +319,36 @@ fn render_osd() {
     assert_eq!(opacity(1500), 0);
     for on in [false, true] {
         for dpi in [96, 120, 144, 192] {
-            let s = unsafe { Surface::new(on, dpi, zeroed(), false) }.unwrap();
+            let s = unsafe { Surface::new(on, None, dpi, zeroed(), false) }.unwrap();
             assert_eq!(s.size.cx, dpi as i32 * 2);
         }
+    }
+}
+
+#[test]
+fn operation_notice(){
+    for light in [true,false]{
+        for dpi in [96,120,144,192]{
+            let surface=unsafe{Surface::new(false,Some("请先打开 Codex"),dpi,zeroed(),light)}.unwrap();
+            assert_eq!(surface.size.cx,dpi as i32*2);
+        }
+    }
+}
+#[test]
+#[ignore]
+fn preview_notice(){
+    unsafe{
+        let fg=GetForegroundWindow();
+        notice("请先打开 Codex");
+        assert_ne!(IsWindowVisible(PANEL.get()),0);
+        assert_eq!(fg,GetForegroundWindow());
+        let start=Instant::now();
+        let mut m:MSG=zeroed();
+        while start.elapsed().as_millis()<1800 {
+            while PeekMessageW(&mut m,nil(),0,0,PM_REMOVE)!=0{DispatchMessageW(&m);}
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(IsWindowVisible(PANEL.get()),0);
+        DestroyWindow(PANEL.get());
     }
 }

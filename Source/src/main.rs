@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod battery;
+mod flows;
 mod updates;
 mod history;
 mod model;
@@ -258,6 +259,8 @@ unsafe fn send(action: usize) -> bool {
     SendInput(count, inp.as_ptr(), size_of::<INPUT>() as i32) == count
 }
 struct App {
+    home_session:usize,
+    recall_target:Option<(usize,bool,Instant,usize,bool)>,
     scene_menu: Option<usize>,
     picker: Option<view::Picker>,
     player: runtime::Player,
@@ -271,7 +274,7 @@ struct App {
     pending_send: bool,
     erase_pipe: Option<std::process::ChildStdin>,
     voice_pipe: Option<std::process::ChildStdin>,
-    power_start: Option<(Instant, usize)>,
+    power_start: Option<(Instant, bool)>,
     chat_scroll: Option<(usize, usize)>,
     author_busy: bool,
     stream_pending: Option<(Instant, usize)>,
@@ -336,7 +339,7 @@ impl App {
             quarbor::remote_audio::finish(false);
             self.voice_pipe.take();
         }
-        self.power_start = None;
+        self.cancel_power();
         self.player.cancel();
         self.restore_cursor();
         self.g = Default::default();
@@ -382,7 +385,8 @@ impl App {
         self.tip.szTip[..title.len()].copy_from_slice(&title);
         Shell_NotifyIconW(NIM_MODIFY, &self.tip);
     }
-    unsafe fn commit(&mut self, new: Config) {
+    unsafe fn commit(&mut self, mut new: Config) {
+        new.prune();
         if self.c != new && self.c.valid() {
             if let Err(e) = self
                 .c
@@ -456,7 +460,8 @@ impl App {
         self.refresh();
     }
     unsafe fn cmd(&mut self, id: usize, _notify: usize) {
-        if !matches!(id, 400..=438 | 450..=454 | 46 | 47 | 83) {
+        if flows::editing(){return}
+        if !matches!(id, 400..=438 | 450..=457 | 46 | 47 | 83) {
             self.picker = None;
         }
         if id == 83 {
@@ -645,6 +650,15 @@ impl App {
                 ));
                 self.g = Default::default();
             }
+            455|456 => self.edit_flow(id==455),
+            457 => {
+                let key=self.key();
+                if let Some(p)=self.picker.as_mut(){
+                    let global=!p.global;
+                    *p=view::Picker::new(p.slot,if global{c.global[key][p.slot]}else{c.scenes[i].keys[key][p.slot]});
+                    p.global=global;
+                }
+            }
             454 => {
                 if let Some(p) = self.picker.as_mut() {
                     p.preview(36);
@@ -653,7 +667,7 @@ impl App {
             453 => {
                 if let Some(p) = self.picker.filter(|p| p.pending.is_some()) {
                     self.picker = None;
-                    c.scenes[i].keys[self.key()][p.slot] = p.pending.unwrap();
+                    if p.global{c.global[self.key()][p.slot]=p.pending.unwrap();}else{c.scenes[i].keys[self.key()][p.slot] = p.pending.unwrap();}
                     self.commit(c);
                 }
             }
@@ -672,7 +686,10 @@ impl App {
                     {
                         return;
                     }
-                    c.scenes[i].keys[self.key()][pick.slot] = id - 400;
+                    if pick.global{
+                        if !matches!(id-400,0..=17|20..=26|36..=38){self.text(18,"此动作只适用于特定场景");return}
+                        c.global[self.key()][pick.slot]=id-400;
+                    }else{c.scenes[i].keys[self.key()][pick.slot] = id - 400;}
                     if c != self.c {
                         self.commit(c)
                     } else {
@@ -978,6 +995,7 @@ impl App {
         if !changed {
             return;
         }
+        if self.home_session!=ctx.window{self.home_session=0;}
         self.ctx = ctx;
         self.blocked = target.is_none();
         self.g = Default::default();
@@ -1034,6 +1052,14 @@ impl App {
             }
             return;
         }
+        if a==flows::HOME||a==flows::WAKE{
+            if a==flows::HOME||self.pressed.contains(&self.c.codes[5]){self.recall(a==flows::WAKE);}
+            return
+        }
+        if a>=flows::BASE {
+            if fg!=self.h && (!self.blocked||!self.c.auto||self.c.global[idx].contains(&a)){self.run_flow(a,fg);}
+            return
+        }
         if a == 26 {
             self.pointer_mode(true);
             return;
@@ -1051,6 +1077,7 @@ impl App {
             return;
         }
         if self.blocked
+            && !self.c.global[idx].contains(&a)
             && self.c.auto
             && !(self.direct && matches!(idx, 8..=10) && matches!(a, 6..=8))
         {
@@ -1196,7 +1223,7 @@ impl App {
                 || !self.direct
                 || self.author_busy
                 || !matches!(self.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
-                || self.c.scenes[self.c.selected].keys[5][2] != 28
+                || self.mapped_keys(5)[2] != 28
                 || (!deleting && !sending && !self.pressed.contains(&self.c.codes[5]))
             {
                 return;
@@ -1375,6 +1402,7 @@ impl App {
             self.erase_pipe.take();
         }
         if !down && self.c.codes[5] == code {
+            if self.recall_target.is_some_and(|x|x.1){self.recall_target=None;KillTimer(self.h,64);}
             self.stream_pending = None;
             quarbor::remote_audio::finish(true);
             if let Some(mut pipe) = self.voice_pipe.take() {
@@ -1392,57 +1420,29 @@ impl App {
         } else {
             self.pressed.remove(&code);
         }
+        if flows::editing(){return}
         if down {
             self.raw_count += 1;
         }
         if GetForegroundWindow() == self.h && (self.scene_menu.is_some() || self.picker.is_some_and(|p| p.capturing())) {
-            self.power_start = None;
+            self.cancel_power();
             return;
         }
-        if self.direct
-            && code == quarbor::CODES[11]
-            && self.c.codes[11] == code
-            && self.c.scenes[self.c.selected].keys[11] == [0; 3]
-            && !self.test
-            && self.learn.is_none()
+        if self.direct && code == quarbor::CODES[11] && self.c.codes[11] == code
+            && !self.test && self.learn.is_none()
         {
-            if self.paused || self.editing != 0 || self.guard.is_some() || self.picker.is_some() {
-                self.power_start = None;
+            if down { self.sync(); }
+            if self.c.mapped(11)==[0;3] {
+                if self.paused || self.editing!=0 || self.guard.is_some() || self.picker.is_some(){
+                    self.cancel_power();
+                } else if down {
+                    self.power_start=Some((Instant::now(),false));
+                    if !self.prefs.disable_lock { SetTimer(self.h,POWER_TIMER,20,None); }
+                } else {
+                    self.power_tick(true);
+                }
                 return;
             }
-            if down {
-                self.sync();
-                let fg = GetForegroundWindow();
-                let codex = self.c.scenes[self.c.selected].kind == Some(9)
-                    && matches!(self.ctx.exe.as_str(), "chatgpt.exe" | "codex.exe")
-                    && fg != self.h;
-                self.power_start = Some((Instant::now(), if codex { fg as usize } else { 0 }));
-                if codex {
-                    self.text(18, "电源 · 短按静音或恢复");
-                }
-            } else if let Some((start, target)) = self.power_start.take() {
-                let ms = start.elapsed().as_millis();
-                if power_mute(ms) && target != 0 && target == GetForegroundWindow() as usize {
-                    if send(8) {
-                        self.text(18, "电源 · 已切换静音");
-                    }
-                    return;
-                }
-                if self.prefs.disable_lock || !lock_time(ms) {
-                    self.text(18, "电源 · 已取消锁屏");
-                    return;
-                }
-                self.end_drag();
-                self.stop_motion();
-                self.restore_cursor();
-                self.player.cancel();
-                if windows_sys::Win32::System::Shutdown::LockWorkStation() == 0 {
-                    self.text(18, "Windows 未接受锁屏请求");
-                }
-            } else {
-                self.text(18, "电源 · 已取消锁屏");
-            }
-            return;
         }
         if self.picker.is_some() {
             if GetForegroundWindow() == self.h {
@@ -1544,7 +1544,7 @@ impl App {
         if self.guard.is_some() && GetForegroundWindow() != self.h {
             return;
         }
-        if idx == 5
+        if idx == 5 && !self.prefs.voice_codex && self.c.global[5]==[0;3]
             && self.guard.is_none()
             && self.ctx.window == current
             && current != self.h as usize
@@ -1557,28 +1557,8 @@ impl App {
             }
             return;
         }
-        if self.c.auto
-            && self.blocked
-            && GetForegroundWindow() != self.h
-            && !(self.direct
-                && (matches!(idx, 8..=10)
-                    || self.c.scenes[self.c.selected].keys[idx].contains(&26)))
-        {
-            return;
-        }
         self.origin[idx] = code;
-        let a = if self.guard.is_some() {
-            safe_keys(idx)
-        } else if self.direct
-            && self.c.auto
-            && self.blocked
-            && matches!(idx, 8..=10)
-            && GetForegroundWindow() != self.h
-        {
-            smart::direct_fallback(idx)
-        } else {
-            self.c.scenes[self.c.selected].keys[idx]
-        };
+        let a=self.effective(idx);
         if self.direct && self.guard.is_none() && a == [26, 0, 0] {
             if down {
                 self.pointer_mode(true);
@@ -1679,21 +1659,9 @@ impl App {
             {
                 continue;
             }
+            let keys=self.effective(i);
             if let Some(a) = self.g[i].input(
-                t,
-                None,
-                if self.guard.is_some() {
-                    safe_keys(i)
-                } else if self.direct
-                    && self.c.auto
-                    && self.blocked
-                    && matches!(i, 8..=10)
-                    && GetForegroundWindow() != self.h
-                {
-                    smart::direct_fallback(i)
-                } else {
-                    self.c.scenes[self.c.selected].keys[i]
-                },
+                t,None,keys,
                 self.direct && matches!(i, 9 | 10),
             ) {
                 if matches!(a, 30 | 31)
@@ -1724,22 +1692,71 @@ impl App {
         }
     }
 }
-fn power_mute(ms: u128) -> bool {
-    ms < 600
+const POWER_TIMER:usize=65;
+const LOCK_MS:u128=2000;
+#[derive(Debug,PartialEq)]
+enum PowerAction { Wait, Warn, Mute, Cancel, Lock }
+fn power_action(ms:u128,released:bool,warned:bool,enabled:bool)->PowerAction {
+    use PowerAction::*;
+    match () {
+        _ if enabled && ms>=LOCK_MS => Lock,
+        _ if released && ms<600 => Mute,
+        _ if released || !enabled => Cancel,
+        _ if !warned && ms>=1000 => Warn,
+        _ => Wait,
+    }
 }
-fn lock_time(ms: u128) -> bool {
-    (1500..=6000).contains(&ms)
+impl App {
+    unsafe fn cancel_power(&mut self) {
+        KillTimer(self.h,POWER_TIMER);
+        self.power_start=None;
+    }
+    unsafe fn power_tick(&mut self,released:bool) {
+        let Some((start,warned))=self.power_start else{return};
+        if !self.direct || self.paused || self.test || self.learn.is_some() || self.guard.is_some()
+            || self.editing!=0 || self.picker.is_some() || flows::editing() || self.c.mapped(11)!=[0;3]
+            || (!released && !self.pressed.contains(&self.c.codes[11])) {
+            self.cancel_power();
+            return;
+        }
+        let action=power_action(start.elapsed().as_millis(),released,warned,!self.prefs.disable_lock);
+        if action==PowerAction::Wait{return}
+        if action==PowerAction::Warn{
+            self.power_start=Some((start,true));
+            if !self.prefs.hide_osd {view::osd::notice("即将锁屏，松开取消");}
+            return;
+        }
+        // Consume the gesture before locking. A later release cannot toggle mute.
+        self.cancel_power();
+        match action {
+            PowerAction::Mute=>{if send(8){self.text(18,"电源 · 已切换静音");}}
+            PowerAction::Lock=>{
+                self.end_drag();
+                self.stop_motion();
+                self.restore_cursor();
+                self.player.cancel();
+                if windows_sys::Win32::System::Shutdown::LockWorkStation()==0 {
+                    self.text(18,"Windows 未接受锁屏请求");
+                    if !self.prefs.hide_osd {view::osd::notice("锁屏未成功");}
+                }
+            }
+            PowerAction::Cancel if warned && !self.prefs.hide_osd=>view::osd::notice("已取消锁屏"),
+            _=>{}
+        }
+    }
 }
 #[test]
-fn power_threshold() {
-    assert!(power_mute(250));
-    assert!(!power_mute(600));
-    assert!(!power_mute(1500));
-    for t in [0, 100, 1499, 6001] {
-        assert!(!lock_time(t));
-    }
-    assert!(lock_time(1500));
-    assert!(lock_time(2000));
+fn power_threshold(){
+    use PowerAction::*;
+    assert_eq!(power_action(599,true,false,true),Mute);
+    assert_eq!(power_action(600,true,false,true),Cancel);
+    assert_eq!(power_action(1000,false,false,true),Warn);
+    assert_eq!(power_action(1500,false,true,true),Wait);
+    assert_eq!(power_action(1999,true,true,true),Cancel);
+    assert_eq!(power_action(2000,false,true,true),Lock);
+    assert_eq!(power_action(2001,true,true,true),Lock);
+    assert_eq!(power_action(2000,false,false,false),Cancel);
+    assert_eq!(power_action(250,true,false,false),Mute);
 }
 fn main() {
     use std::os::windows::process::CommandExt;
@@ -2076,6 +2093,7 @@ fn main() {
             clock: Instant::now(),
             tip,
             pressed: Default::default(),
+            home_session:0,recall_target:None,
             g: Default::default(),
         };
         app.pointer.speed = app.prefs.speed;
@@ -2384,6 +2402,9 @@ fn main() {
                     WM_TIMER if msg.wParam == pointer::DRAG_TIMEOUT => app.end_drag(),
                     WM_TIMER if msg.wParam == pointer::HOLD => app.pointer_hold(None),
                     WM_TIMER if msg.wParam == pointer::TIMER => app.move_tick(),
+                    flows::DONE=>{app.flow_done();view::update(&app);}
+                    WM_TIMER if msg.wParam==64=>app.recall_tick(),
+                    WM_TIMER if msg.wParam == POWER_TIMER => app.power_tick(false),
                     WM_TIMER if msg.wParam == PULSE => app.tick(),
                     WM_TIMER if msg.wParam == 58 => app.battery_update(),
                     WM_TIMER if msg.wParam == updates::TIMER => {
