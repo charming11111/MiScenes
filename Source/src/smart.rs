@@ -635,6 +635,23 @@ fn chat_play() {
     assert_eq!(other, c.scenes[0].keys);
 }
 #[test]
+fn music_to_codex_roundtrip() {
+    let mut c = Config::default();
+    c.upgrade();
+    c.direct_upgrade();
+    c.add_chat();
+    for auto in [true, false] {
+        c.auto = auto;
+        c.selected = 2;
+        for (exe, index) in [("codex.exe", 9), ("cloudmusic.exe", 5), ("codex.exe", 9)] {
+            let ctx = Context { window: index, exe: exe.into(), kind: role(exe, "", false) };
+            c.selected = c.target(&ctx).unwrap();
+            assert_eq!(c.selected, if auto { index } else { 2 });
+        }
+    }
+}
+
+#[test]
 fn chat_media() {
     let mut c = Config::default();
     c.upgrade();

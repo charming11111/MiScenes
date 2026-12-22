@@ -2454,6 +2454,11 @@ fn main() {
                             if !app.direct {
                                 app.confirm=None;
                                 app.stream_pending=None;
+                                app.recall_target=None;
+                                KillTimer(app.h,64);
+                                app.chat_scroll=None;
+                                app.desk.take();
+                                KillTimer(app.h,desktop::WATCH);
                                 app.pending_send=false;
                                 app.restore_cursor();
                             }

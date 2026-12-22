@@ -158,6 +158,19 @@ pub fn key(b: &[u8]) -> Option<u16> {
 }
 #[path = "remote_audio.rs"]
 pub mod remote_audio;
+fn retry_after_connection(retry: usize, lifetime: std::time::Duration) -> usize {
+    if lifetime >= std::time::Duration::from_secs(5) { 0 } else { retry }
+}
+
+#[test]
+fn short_connections_preserve_backoff() {
+    use std::time::Duration;
+    for retry in 0..=3 {
+        assert_eq!(retry_after_connection(retry, Duration::from_millis(4999)), retry);
+        assert_eq!(retry_after_connection(retry, Duration::from_secs(5)), 0);
+    }
+}
+
 pub fn listen(path: std::path::PathBuf, mut emit: impl FnMut(usize, isize) -> bool) {
     let mut waiting = false;
     let mut retry = 0usize;
@@ -166,6 +179,7 @@ pub fn listen(path: std::path::PathBuf, mut emit: impl FnMut(usize, isize) -> bo
             if !emit(0, 1) {
                 return;
             }
+            let connected = std::time::Instant::now();
             let mut last = 0;
             let mut stream = remote_audio::Session::new();
             while let Ok(b) = stream.read(&mut f) {
@@ -186,7 +200,7 @@ pub fn listen(path: std::path::PathBuf, mut emit: impl FnMut(usize, isize) -> bo
             }
             remote_audio::finish(false);
             waiting = false;
-            retry = 0;
+            retry = retry_after_connection(retry, connected.elapsed());
         }
         if !waiting && !emit(0, 0) {
             return;

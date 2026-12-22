@@ -6,6 +6,9 @@ using System.Threading;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 internal static class MicTone {
+    internal static bool CueDrained(long now, long empty, int buffered) {
+        return buffered == 0 && empty >= 0 && now - empty >= 135;
+    }
     static string FileName=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cue-volume.txt");
     public static int Volume(){
         int v;
@@ -139,11 +142,11 @@ internal static class MicTone {
                     while(timer.ElapsedMilliseconds<2200){
                         if(player.PlaybackState!=PlaybackState.Playing)return 1;
                         if(buffer.BufferedBytes==0&&empty<0)empty=timer.ElapsedMilliseconds;
-                        if(empty>=0&&timer.ElapsedMilliseconds-empty>=135)break;
+                        if(CueDrained(timer.ElapsedMilliseconds,empty,buffer.BufferedBytes))break;
                         Thread.Sleep(10);
                         try{peak=Math.Max(peak,d.AudioMeterInformation.MasterPeakValue);}catch{}
                     }
-                    if(empty<0||buffer.BufferedBytes>0)return 1;
+                    if(!CueDrained(timer.ElapsedMilliseconds,empty,buffer.BufferedBytes))return 1;
                     Status+=" drainMs="+empty+" padMs="+lead;
                     Console.WriteLine(Status+(start?" up=":" down=")+peak.ToString("F3"));
                     Console.Out.Flush();Status="";

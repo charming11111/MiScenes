@@ -596,6 +596,8 @@ class MiVoice {
             return MicTone.Status.Contains("original")?1:0;
         }
         if(args.Length==1&&args[0]=="--test-cues"){
+            if(MicTone.CueDrained(2200,2100,0)||MicTone.CueDrained(2200,-1,0)||
+               MicTone.CueDrained(2200,2000,1)||!MicTone.CueDrained(2200,2065,0))return 1;
             var a=MicTone.Wave(true);var b=MicTone.Wave(false);
             double up=0,down=0;var silent=MicTone.Wave(true,0);
             for(int i=0;i<a.Length;i+=2){
