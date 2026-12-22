@@ -12,23 +12,43 @@ use std::{
 };
 #[path = "voice_wire.rs"]
 mod wire;
-static FEED: Mutex<Option<SyncSender<Vec<u8>>>> = Mutex::new(None);
-pub fn arm(mut pipe: ChildStdin) {
-    let (tx, rx) = sync_channel::<Vec<u8>>(200);
-    *FEED.lock().unwrap() = Some(tx);
-    std::thread::spawn(move || {
-        while let Ok(data) = rx.recv() {
-            if pipe.write_all(&data).is_err() {
-                break;
-            }
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+// EOF closes a session. Send the release byte only after all queued audio.
+struct Feed {
+    tx: SyncSender<Vec<u8>>,
+    released: Arc<AtomicBool>,
+}
+fn drain(mut pipe: impl Write, rx: std::sync::mpsc::Receiver<Vec<u8>>, released: Arc<AtomicBool>) {
+    for data in rx {
+        if pipe.write_all(&data).is_err() {
+            return;
         }
+    }
+    if released.load(Ordering::Acquire) {
+        let _ = pipe.write_all(&[1]);
+    }
+}
+static FEED: Mutex<Option<Feed>> = Mutex::new(None);
+pub fn arm(pipe: ChildStdin) {
+    let (tx, rx) = sync_channel::<Vec<u8>>(200);
+    let released = Arc::new(AtomicBool::new(false));
+    *FEED.lock().unwrap() = Some(Feed {
+        tx,
+        released: released.clone(),
     });
+    std::thread::spawn(move || drain(pipe, rx, released));
+}
+impl Feed {
+    fn close(self, release: bool) {
+        self.released.store(release, Ordering::Release);
+    }
 }
 pub fn finish(release: bool) {
     if let Some(tx) = FEED.lock().unwrap().take() {
-        if release {
-            let _ = tx.try_send(vec![1]);
-        }
+        tx.close(release);
     }
 }
 #[link(name = "kernel32")]
@@ -149,7 +169,7 @@ impl Session {
                         .lock()
                         .unwrap()
                         .as_ref()
-                        .map_or(true, |tx| tx.try_send(frame.to_vec()).is_err());
+                        .map_or(true, |tx| tx.tx.try_send(frame.to_vec()).is_err());
                     if failed {
                         finish(false);
                         self.stop(f)?
@@ -159,5 +179,23 @@ impl Session {
             _ => (),
         }
         Ok(b)
+    }
+}
+
+#[test]
+fn release_after_full_queue_and_abort() {
+    for manual in [false, true] {
+        let (tx, rx) = sync_channel(1);
+        let released = Arc::new(AtomicBool::new(false));
+        let feed = Feed {
+            tx,
+            released: released.clone(),
+        };
+        feed.tx.try_send(vec![2, 3]).unwrap();
+        assert!(feed.tx.try_send(vec![1]).is_err());
+        feed.close(manual);
+        let mut output = Vec::new();
+        drain(&mut output, rx, released);
+        assert_eq!(output, if manual { vec![2, 3, 1] } else { vec![2, 3] });
     }
 }

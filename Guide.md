@@ -1,4 +1,4 @@
-# 小米遥控器 · MiScenes 0.8 Beta 1 安装与使用
+# 小米遥控器 · MiScenes 0.8 Beta 2 安装与使用
 
 ## 应用适配中心与快捷面板
 
@@ -90,7 +90,13 @@
 
 Settings → About shows the developer, project, license and feedback links. Automatic checks query the public GitHub releases list, including pre-releases, at most once every 24 hours by default. You can disable them or check manually. Updates are notification-only. No device bindings, profiles or recordings are sent.
 
-## 0.8 Beta 1 使用要点
+## 0.8 Beta 2 使用要点
+
+智能模式下，网页搜索框、评论框或地址栏获得焦点时，输入保护会拦截可能修改文字的常用遥控器操作。音量键仍可调节音量。若方向键没有反应，请先点击视频画面或页面空白处。授权自定义组合操作前请自行检查其作用范围，输入保护不会拦截所有宏。
+
+优酷和西瓜视频已加入网站规则列表。切换窗口或标签页时会丢弃过期的识别结果。退出网页全屏或播放信号短暂消失时，程序会在后台等待约 115 毫秒再复查一次。
+
+录音松键后，程序先送完排队的音频帧，再通知听写结束。断线和取消仍按异常结束处理。单次遥控器录音上限仍为约 60 秒。
 
 - 遥控器直连时，如果菜单键长按未分配，长按菜单打开快捷面板。方向键选「元素导航」，按 OK 进入，再用方向键移动蓝框，OK 操作，返回退出。自绘界面可能没有可识别控件。
 - 在「语音中心」检查虚拟通道、试录和本机回放。开始音播放期间先缓存遥控器语音，松开后等缓冲送完。第三方输入程序需要在本机安装并核对快捷键，版本差异可能导致不可用。

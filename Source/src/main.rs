@@ -2,6 +2,7 @@
 mod battery;
 mod desktop;
 mod center;
+mod input_guard;
 mod playback;
 mod share;
 mod flows;
@@ -1074,9 +1075,12 @@ impl App {
             return;
         }
         if self.home_session!=ctx.window{self.home_session=0;}
+        let reset = self.ctx.window != ctx.window || self.ctx.exe != ctx.exe
+            || self.ctx.site != ctx.site || target != Some(self.c.selected)
+            || self.blocked != target.is_none();
         self.ctx = ctx;
         self.blocked = target.is_none();
-        self.g = Default::default();
+        if reset { self.g = Default::default(); }
         if let Some(i) = target {
             if self.c.selected != i {
                 self.scene_top = scene_top(self.scene_top, self.c.scenes.len(), i);
@@ -1090,8 +1094,10 @@ impl App {
             self.text(
                 18,
                 &format!(
-                    "自动匹配  ·  {}   →   {}",
-                    self.ctx.exe, self.c.scenes[self.c.selected].name
+                    "自动匹配  ·  {}{}   →   {}",
+                    self.ctx.site.unwrap_or(&self.ctx.exe),
+                    if self.ctx.fullscreen {" · 全屏"} else if self.ctx.playing {" · 播放中"} else {""},
+                    self.c.scenes[self.c.selected].name
                 ),
             )
         }
@@ -1179,9 +1185,10 @@ impl App {
         if self.direct
             && self.c.auto
             && !self.prefs.allow_edit
-            && matches!(a,1..=5|9|11..=14|22..=25|27|0x1000..=0x17ff)
+            && input_guard::sensitive(a, self.ctx.site.is_some() && matches!(self.ctx.kind,Some(0|1|4)))
             && fg != self.h
-            && runtime::editing(fg)
+            && (runtime::editing(fg) || (smart::role(&self.ctx.exe,"",false)==Some(2)
+                && (input_guard::editing(fg as usize) || GetForegroundWindow()!=fg)))
         {
             self.g[idx] = Default::default();
             self.text(18, "输入保护 · 已暂停可能影响文字的按键");

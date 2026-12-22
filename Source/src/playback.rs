@@ -116,9 +116,22 @@ pub unsafe fn active(h: HWND, ctx: &smart::Context, geometry: bool, check_play: 
         let target = ctx.window;
         if std::thread::Builder::new()
             .spawn(move || {
-                let new = inspect(target, &exe, &caption, geometry, check_play);
+                let mut new = inspect(target, &exe, &caption, geometry, check_play);
+                // A transient missing media session or player during a layout change
+                // must not drop the current mode. Recheck on the worker only.
+                if (value.playing && !new.playing && !new.theater)
+                    || (value.theater && !new.theater)
+                {
+                    std::thread::sleep(Duration::from_millis(115));
+                    new = inspect(target, &exe, &caption, geometry, check_play);
+                }
+                let current = GetForegroundWindow() as usize == target
+                    && smart::window_title(target as HWND) == caption;
                 let mut cache = CACHE.lock().unwrap();
                 cache.busy = false;
+                if !current {
+                    return;
+                }
                 cache.result = Some((key, Instant::now(), new));
                 drop(cache);
                 if new != value {

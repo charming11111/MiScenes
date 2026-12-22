@@ -11,6 +11,8 @@ const SITES: &[(&str, usize, &[&str])] = &[
     ),
     ("YouTube Music", 5, &["youtube music"]),
     ("YouTube", 4, &["youtube"]),
+    ("优酷", 4, &["优酷", "优酷视频", "youku"]),
+    ("西瓜视频", 4, &["西瓜视频", "ixigua"]),
     ("腾讯视频", 4, &["腾讯视频"]),
     ("爱奇艺", 4, &["爱奇艺"]),
     ("网易云音乐", 5, &["网易云音乐"]),
@@ -331,6 +333,19 @@ impl App {
         }
         Ok(())
     }
+}
+#[test]
+fn additional_video_sites() {
+    for (title, expected) in [
+        ("示例 - 优酷视频 - Google Chrome", "优酷"),
+        ("示例_西瓜视频 - Microsoft Edge", "西瓜视频"),
+        ("示例 - YouTube — Mozilla Firefox", "YouTube"),
+        ("示例_腾讯视频 - Google Chrome", "腾讯视频"),
+        ("示例 - 爱奇艺 - Google Chrome", "爱奇艺"),
+    ] {
+        assert_eq!(site(title), Some((expected, 4)));
+    }
+    assert_eq!(site("西瓜视频 - 百度搜索 - Google Chrome"), None);
 }
 #[test]
 fn site_priority_and_fallback() {

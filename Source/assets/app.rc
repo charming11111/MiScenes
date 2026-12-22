@@ -1,7 +1,7 @@
 101 ICON "MiScenes.ico"
 1 VERSIONINFO
-FILEVERSION 0,8,0,1
-PRODUCTVERSION 0,8,0,1
+FILEVERSION 0,8,0,2
+PRODUCTVERSION 0,8,0,2
 FILETYPE 1
 BEGIN
   BLOCK "StringFileInfo"
@@ -9,9 +9,9 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "FileDescription", "MiScenes\0"
-      VALUE "FileVersion", "0.8.0.1\0"
+      VALUE "FileVersion", "0.8.0.2\0"
       VALUE "ProductName", "MiScenes\0"
-      VALUE "ProductVersion", "0.8 Beta 1\0"
+      VALUE "ProductVersion", "0.8 Beta 2\0"
     END
   END
   BLOCK "VarFileInfo"
