@@ -100,7 +100,7 @@ internal static class MicTone {
                 ProtectCue(d);
                 player.Play();
                 var warm=System.Diagnostics.Stopwatch.StartNew();
-                Status+=" volume="+volume;
+                Status+=" fullCue=2 volume="+volume;
                 byte[] first=Samples(true,volume,local),last=Samples(false,volume,local);
                 foreach(bool start in new[]{true,false}){
                     if(Console.ReadLine()!=(start?"up":"down"))return 1;
@@ -114,6 +114,7 @@ internal static class MicTone {
                         using(var current=e.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia))
                             if(current.ID!=d.ID)return 1;
                         for(int i=0;i<10 && d.AudioEndpointVolume.Mute;i++)Thread.Sleep(20);
+                        Thread.Sleep(650);
                     }
                     if(d.AudioEndpointVolume.Mute||player.PlaybackState!=PlaybackState.Playing)return 1;
                     var data=start?first:last;
@@ -123,18 +124,15 @@ internal static class MicTone {
                     buffer.AddSamples(data,0,data.Length);
                     var timer=System.Diagnostics.Stopwatch.StartNew();
                     float peak=0;
-                    // Keep the output stream alive for the tail, but release the
-                    // dictation worker as soon as the audible part has played.
-                    int duration=data.Length/192+85;
-                    int reportAt=Math.Min(duration,start?445:410);
-                    while(timer.ElapsedMilliseconds<reportAt){
+                    // Acknowledgement allows the parent to mute or exit.
+                    // Do not acknowledge until the whole cue has drained.
+                    int duration=data.Length/192+(start?360:85);
+                    while(timer.ElapsedMilliseconds<duration){
                         Thread.Sleep(10);
                         try{peak=Math.Max(peak,d.AudioMeterInformation.MasterPeakValue);}catch{}
                     }
                     Console.WriteLine(Status+(start?" up=":" down=")+peak.ToString("F3"));
                     Console.Out.Flush();Status="";
-                    if(!start && timer.ElapsedMilliseconds<duration)
-                        Thread.Sleep(Math.Max(0,duration-(int)timer.ElapsedMilliseconds));
                 }
             }
             return 0;

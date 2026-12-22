@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Networking::WinHttp::*;
 
 pub const REPO: &str = "https://github.com/charming11111/MiScenes";
-pub const VERSION: &str = "0.1 Beta 4";
-pub const TAG: &str = "v0.1-beta.4";
+pub const VERSION: &str = "0.1 Beta 5";
+pub const TAG: &str = "v0.1-beta.5";
 pub const TIMER: usize = 6100;
 pub const READY: u32 = WM_APP + 96;
 
