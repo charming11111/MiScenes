@@ -53,33 +53,59 @@ internal partial class FlowWindow {
     }
     void RecordPoints(){
         Check(list.Items.Count<32,"最多 32 步");
-        if(MessageBox.Show(this,"确认后，3 秒内将鼠标移到目标窗口。蓝色遮罩出现后，依次点左键或右键标记位置。录制不会操作原窗口。按 Enter 加入步骤，Esc 放弃。","录制窗口内点击",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
-        var timer=new Timer{Interval=3000};
+        var prev=Previous(list.Items.Count);
+        var bound=String.IsNullOrEmpty(prev)||prev=="@missing"?IntPtr.Zero:Existing(prev);
+        const string help="蓝色遮罩出现后，用左键、右键标记位置。Shift + 左击也可标记右键。退格撤销，Enter 保存，Esc 放弃。";
+        if(bound!=IntPtr.Zero){
+            var choice=MessageBox.Show(this,"在上一步应用 "+ProgramName(bound)+" 中录制？\n\n选「是」直接切换到该窗口。选「否」后有 3 秒移到其他窗口。\n\n"+help,"录制窗口内点击",MessageBoxButtons.YesNoCancel);
+            if(choice==DialogResult.Cancel)return;
+            if(choice==DialogResult.No)bound=IntPtr.Zero;
+        }else if(MessageBox.Show(this,"确认后，3 秒内将鼠标移到目标窗口。"+help,"录制窗口内点击",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+        var timer=new Timer{Interval=bound==IntPtr.Zero?3000:100};
         Enabled=false;
         timer.Tick+=(s,e)=>{
             timer.Dispose();
             if(IsDisposed)return;
             try{
-                var pos=Cursor.Position;var w=GetAncestor(WindowFromPoint(pos),2);
+                var pos=Cursor.Position;
+                var w=bound==IntPtr.Zero?GetAncestor(WindowFromPoint(pos),2):Activate(prev,true);
+                Check(bound==IntPtr.Zero||bound==w,"目标已变化，请重新选择");
                 var area=Client(w);var exe=ProgramName(w);
-                Check(area.Contains(pos)&&area.Width>120&&area.Height>80,"请指向目标窗口内容区域");
+                Check((bound!=IntPtr.Zero||area.Contains(pos))&&area.Width>120&&area.Height>80,"请指向目标窗口内容区域");
                 var recorded=new System.Collections.Generic.List<FlowStep>();
                 using(var overlay=new Form{StartPosition=FormStartPosition.Manual,FormBorderStyle=FormBorderStyle.None,
-                    Bounds=area,BackColor=Color.RoyalBlue,Opacity=.31,TopMost=true,Cursor=Cursors.Cross,KeyPreview=true}){
-                    var label=new Label{AutoSize=true,BackColor=Color.Navy,ForeColor=Color.White,Enabled=false,
-                        Text="记录点击  ·  Enter 保存  /  Esc 放弃",Font=Font};
-                    overlay.Controls.Add(label);
+                    Text="MiScenes · 录制位置 · "+exe,Bounds=area,BackColor=Color.RoyalBlue,Opacity=.42,TopMost=true,Cursor=Cursors.Cross,KeyPreview=true}){
+                    var marks=new System.Collections.Generic.List<Point>();
+                    overlay.Paint+=(sender,args)=>{
+                        var g=args.Graphics;
+                        string text=exe+"   "+recorded.Count+" 次  ·  退格撤销  /  Enter 保存  /  Esc 放弃";
+                        if(list.Items.Count+recorded.Count>=32)text="已到 32 步上限，退格撤销或 Enter 保存";
+                        g.FillRectangle(Brushes.Black,0,0,area.Width,Font.Height+10);
+                        g.DrawString(text,Font,Brushes.White,4,4);
+                        for(int i=0;i<marks.Count;i++){
+                            var p=marks[i];bool left=recorded[i].kind=="point";
+                            g.FillEllipse(left?Brushes.Navy:Brushes.Maroon,p.X-8,p.Y-8,16,16);
+                            g.DrawEllipse(Pens.White,p.X-8,p.Y-8,16,16);
+                            int x=p.X+74>area.Width?p.X-68:p.X+10;
+                            int y=Math.Max(0,Math.Min(area.Height-Font.Height-6,p.Y-10));
+                            g.FillRectangle(Brushes.Black,x,y,58,Font.Height+6);
+                            g.DrawString((i+1)+(left?" 左":" 右"),Font,Brushes.White,x+2,y+2);
+                        }
+                    };
                     overlay.KeyDown+=(sender,args)=>{
+                        if(args.KeyCode==Keys.Back&&recorded.Count>0){
+                            recorded.RemoveAt(recorded.Count-1);marks.RemoveAt(marks.Count-1);overlay.Invalidate();
+                        }
                         if(args.KeyCode==Keys.Escape)overlay.DialogResult=DialogResult.Cancel;
                         if(args.KeyCode==Keys.Enter)overlay.DialogResult=DialogResult.OK;
                     };
                     overlay.Deactivate+=(sender,args)=>{if(overlay.DialogResult==DialogResult.None)overlay.DialogResult=DialogResult.Cancel;};
                     overlay.MouseDown+=(sender,args)=>{
                         if(args.Button!=MouseButtons.Left&&args.Button!=MouseButtons.Right)return;
-                        if(list.Items.Count+recorded.Count>=32){label.Text="已到 32 步上限，Enter 保存";return;}
-                        recorded.Add(new FlowStep{kind=args.Button==MouseButtons.Left?"point":"rightPoint",
+                        if(list.Items.Count+recorded.Count>=32||!overlay.ClientRectangle.Contains(args.Location))return;
+                        recorded.Add(new FlowStep{kind=args.Button==MouseButtons.Right||(ModifierKeys&Keys.Shift)!=0?"rightPoint":"point",
                             value=exe+"|"+Scale(args.X,area.Width)+"|"+Scale(args.Y,area.Height)});
-                        label.Text="已记录 "+recorded.Count+" 次  ·  Enter 保存  /  Esc 放弃";
+                        marks.Add(args.Location);overlay.Invalidate();
                     };
                     if(overlay.ShowDialog()!=DialogResult.OK||recorded.Count==0)return;
                     Check(Client(w)==area&&ProgramName(w)==exe,"目标窗口已变化，请重新录制");

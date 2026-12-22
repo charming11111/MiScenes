@@ -13,6 +13,25 @@ class Single {
     static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","MiScenes");
     static string FileAt(string name){return Path.Combine(root,name);}
     static bool Ask(string text){return MessageBox.Show(text,title,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
+    static bool SameBuild(){
+#if INSTALLED
+        return File.Exists(FileAt("App/MiScenes.exe"));
+#else
+        using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("files"))
+        using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
+            foreach(var name in new[]{"App/MiScenes.exe","App/MiVoice.exe","App/MiSbc.dll","App/MiAuthor.exe","App/NAudio.dll"}){
+                var entry=zip.GetEntry(name);
+                if(entry==null||!File.Exists(FileAt(name)))return false;
+                using(var input=entry.Open())
+                using(var bytes=new MemoryStream()){
+                    input.CopyTo(bytes);
+                    if(!File.ReadAllBytes(FileAt(name)).SequenceEqual(bytes.ToArray()))return false;
+                }
+            }
+            return true;
+        }
+#endif
+    }
     static void Expand(){
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("files"))
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
@@ -59,16 +78,26 @@ class Single {
             bool owner;
             using(var gate=new Mutex(true,@"Local\MiScenes_Single_061",out owner)){
                 if(!owner)return 0;
-                if(Process.GetProcessesByName("MiScenes").Length!=0){
-                    MessageBox.Show("遥控场景已在运行。请从托盘打开，更新或重新绑定前请先退出原程序。",title);return 0;
-                }
+                bool force=args.Contains("--bind")||(Control.ModifierKeys&Keys.Shift)!=0;
 #if INSTALLED
                 root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
-#else
+#endif
+                bool running=false,local=false;
+                foreach(var proc in Process.GetProcessesByName("MiScenes")){
+                    using(proc){
+                        if(proc.SessionId!=Process.GetCurrentProcess().SessionId)continue;
+                        running=true;
+                        try{local|=String.Equals(proc.MainModule.FileName,Path.GetFullPath(FileAt("App/MiScenes.exe")),StringComparison.OrdinalIgnoreCase);}catch{}
+                    }
+                }
+                if(running){
+                    if(!force&&local&&SameBuild())return Run("App/MiScenes.exe","",false);
+                    MessageBox.Show("请先退出正在运行的 MiScenes，再更新或重新绑定遥控器。",title);return 0;
+                }
+#if !INSTALLED
                 Expand();
 #endif
                 string binder="BindRemote.exe";
-                bool force=args.Contains("--bind")||(Control.ModifierKeys&Keys.Shift)!=0;
                 if(force||!File.Exists(FileAt("App/remote.json"))||Run(binder,"--check",true)==2){
                     if(!Ask("请先在 Windows 蓝牙设置中配对小米遥控器，按方向键唤醒。\n\n现在检测并绑定吗？仅对匹配的遥控器提示安装 Quarbor 驱动。已有驱动将直接复用。绑定后自动启动。"))return 0;
                     if(Run(binder,"",true)!=0)return 1;
