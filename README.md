@@ -1,8 +1,8 @@
 # MiScenes · 0.8 Beta 2
 
-**0.8 Beta 2 测试版** · 在「设置 → 常规」打开应用适配中心或自定义快捷面板。网站关联依据前台标题，指定播放中规则后才查询系统媒体会话。微信、豆包可选择聊天阅读模板。[测试记录与下一阶段规划](TESTING.md)
+**0.8 Beta 2 测试版** · 在「设置 → 常规」打开应用适配中心或自定义快捷面板。网站关联依据前台标题，指定播放中规则后才查询系统媒体会话。微信、豆包可选择聊天阅读模板。
 
-**0.8 Beta 2 release** · Open Settings → General for app and site rules or the nine-tile quick panel. Site detection uses the foreground title. Playback rules check Windows media sessions and browser audio indicators. [Test coverage and roadmap (Chinese)](TESTING.md)
+**0.8 Beta 2 release** · Open Settings → General for app and site rules or the nine-tile quick panel. Site detection uses the foreground title. Playback rules check Windows media sessions and browser audio indicators.
 
 [历史版本 / All releases](https://github.com/charming11111/MiScenes/releases)
 
