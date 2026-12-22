@@ -225,7 +225,7 @@ impl App {
         view::chrome(self.h);
         view::osd::set_duration(self.prefs.duration);
         if !self.prefs.hide_osd && (id == 74 || (78..=80).contains(&id)) {
-            view::osd::show(self.pointer.active);
+            view::osd::notice("操作提示预览");
         }
         view::update(self);
     }

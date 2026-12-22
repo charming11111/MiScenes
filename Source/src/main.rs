@@ -546,7 +546,7 @@ impl App {
             self.toggle_guard();
         }
         if self.pointer.active && matches!(id, 2 | 3 | 4 | 16 | 35 | 36 | 39 | 70 | 100..=139 | 141) {
-            self.pointer_mode(false);
+            self.leave_pointer_silently();
         }
         match id {
             70..=80 | 84..=99 | 300..=329 => self.preference(id),
@@ -1794,6 +1794,7 @@ fn power_action(ms:u128,released:bool,warned:bool,enabled:bool)->PowerAction {
 impl App {
     unsafe fn cancel_power(&mut self) {
         KillTimer(self.h,POWER_TIMER);
+        if self.power_start.is_some_and(|(_,warned)|warned) { view::osd::clear_warning(); }
         self.power_start=None;
     }
     unsafe fn power_tick(&mut self,released:bool) {
@@ -1808,7 +1809,7 @@ impl App {
         if action==PowerAction::Wait{return}
         if action==PowerAction::Warn{
             self.power_start=Some((start,true));
-            if !self.prefs.hide_osd {view::osd::notice("即将锁屏，松开取消");}
+            if !self.prefs.hide_osd {view::osd::lock_warning();}
             return;
         }
         // Consume the gesture before locking. A later release cannot toggle mute.
@@ -2484,7 +2485,7 @@ fn main() {
                                 app.restore_cursor();
                             }
                             if !app.direct && app.pointer.active {
-                                app.pointer_mode(false);
+                                app.leave_pointer_silently();
                             }
                             app.refresh();
                             app.pressed.clear();

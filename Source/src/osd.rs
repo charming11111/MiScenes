@@ -3,6 +3,8 @@ use std::cell::Cell;
 use windows_sys::Win32::{System::Registry::*, UI::HiDpi::*};
 thread_local! {
     static BATTERY:Cell<Option<u8>>=const{Cell::new(None)};
+    static WARNING: Cell<bool> = const { Cell::new(false) };
+    static LAST_TEXT: RefCell<String> = const { RefCell::new(String::new()) };
     static PANEL:Cell<HWND>=const{Cell::new(std::ptr::null_mut())};
     static SINCE:Cell<Option<Instant>>=const{Cell::new(None)};
     static SURFACE:RefCell<Option<Surface>>=const{RefCell::new(None)};
@@ -286,7 +288,10 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, a: usize, b: isize) -> isi
         WM_NCHITTEST => HTTRANSPARENT as isize,
         WM_MOUSEACTIVATE => MA_NOACTIVATE as isize,
         WM_TIMER if a == 1 => {
-            let alpha = opacity(SINCE.get().map_or(2500, |t| t.elapsed().as_millis()));
+            let elapsed = SINCE.get().map_or(2500, |t| t.elapsed().as_millis());
+            if WARNING.get() && elapsed < 1250 { return 0; }
+            WARNING.set(false);
+            let alpha = opacity(elapsed);
             if alpha == 0 {
                 KillTimer(h, 1);
                 ShowWindow(h, SW_HIDE);
@@ -303,8 +308,33 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, a: usize, b: isize) -> isi
         _ => DefWindowProcW(h, m, a, b),
     }
 }
-pub(crate) unsafe fn show(on: bool) { display(on,None); }
-pub(crate) unsafe fn notice(text:&str) { display(false,Some(text)); }
+pub(crate) unsafe fn show(on: bool) {
+    if WARNING.get() { return; }
+    LAST_TEXT.with_borrow_mut(String::clear);
+    display(on,None);
+}
+pub(crate) unsafe fn notice(text:&str) {
+    if WARNING.get() { return; }
+    if LAST_TEXT.with_borrow(|s| s == text)
+        && SINCE.get().is_some_and(|t| t.elapsed().as_millis() < DURATION.get())
+        && SURFACE.with_borrow(Option::is_some) { return; }
+    LAST_TEXT.with_borrow_mut(|s| text.clone_into(s));
+    display(false,Some(text));
+}
+pub(crate) unsafe fn lock_warning() {
+    WARNING.set(true);
+    LAST_TEXT.with_borrow_mut(String::clear);
+    display(false,Some("即将锁屏，松开取消"));
+}
+pub(crate) unsafe fn clear_warning() {
+    if !WARNING.replace(false) { return; }
+    let h=PANEL.get();
+    if !h.is_null() {
+        KillTimer(h,1);
+        ShowWindow(h,SW_HIDE);
+        SURFACE.with_borrow_mut(|v| *v=None);
+    }
+}
 unsafe fn display(on:bool, notice:Option<&str>) {
     let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     show_at_scale(on,notice);
@@ -407,8 +437,18 @@ fn operation_notice(){
 fn preview_notice(){
     unsafe{
         let fg=GetForegroundWindow();
-        set_battery(Some(80));
-        notice("映射已恢复");
+        let binding = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+            .join("Programs/MiScenes/App/remote.json");
+        set_battery(crate::battery::level(&binding));
+        notice("操作提示预览");
+        let shown = SINCE.get();
+        notice("操作提示预览");
+        assert_eq!(shown,SINCE.get());
+        WARNING.set(true);
+        notice("不应显示");
+        show(true);
+        assert_eq!(shown,SINCE.get());
+        WARNING.set(false);
         assert_ne!(IsWindowVisible(PANEL.get()),0);
         assert_eq!(fg,GetForegroundWindow());
         let start=Instant::now();

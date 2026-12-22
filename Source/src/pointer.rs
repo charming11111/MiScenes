@@ -185,7 +185,13 @@ impl App {
             self.stop_motion();
         }
     }
+    pub(super) unsafe fn leave_pointer_silently(&mut self) {
+        self.change_pointer_mode(false, false);
+    }
     pub(super) unsafe fn pointer_mode(&mut self, on: bool) {
+        self.change_pointer_mode(on, true);
+    }
+    unsafe fn change_pointer_mode(&mut self, on: bool, notify: bool) {
         self.end_drag();
         self.restore_cursor();
         self.stop_motion();
@@ -200,7 +206,7 @@ impl App {
             self.text(18, "请确认已直连，并先恢复映射、结束检测或学习");
             return;
         }
-        if self.pointer.active != on && !self.prefs.quiet_mode && !self.prefs.hide_osd {
+        if notify && self.pointer.active != on && !self.prefs.quiet_mode && !self.prefs.hide_osd {
             view::osd::show(on);
         }
         self.pointer.accel=self.prefs.accel;
