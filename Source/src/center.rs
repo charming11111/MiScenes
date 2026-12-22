@@ -55,6 +55,15 @@ pub fn site(title: &str) -> Option<(&'static str, usize)> {
     .find_map(|s| lower.strip_suffix(s))
     .unwrap_or(&lower)
     .trim_end();
+    if matches!(
+        page,
+        "抖音-记录美好生活"
+            | "抖音 - 记录美好生活"
+            | "抖音，记录美好生活"
+            | "抖音精选-看见更大的世界"
+    ) {
+        return Some(("抖音", 0));
+    }
     for &(name, k, aliases) in SITES {
         for &alias in aliases {
             if let Some(prefix) = page.strip_suffix(alias) {
@@ -174,9 +183,13 @@ fn catalog() -> Vec<(String, String, usize)> {
         .collect::<Vec<_>>();
     for &(name, k, _) in SITES {
         rows.push((site_key(name, false), name.into(), k));
-        if k == 4 {
-            rows.push((playing_key(name), format!("{name} · 播放中"), 4));
-            rows.push((site_key(name, true), format!("{name} · 全屏"), 1))
+        if matches!(k, 0 | 4) {
+            rows.push((playing_key(name), format!("{name} · 播放中"), k));
+            rows.push((
+                site_key(name, true),
+                format!("{name} · 全屏"),
+                if k == 0 { 0 } else { 1 },
+            ))
         }
     }
     rows

@@ -1036,11 +1036,18 @@ impl App {
         let Some(mut ctx) = smart::foreground(self.h) else {
             return;
         };
-        if self.c.auto && ctx.kind==Some(4) {
+        if self.c.auto && ctx.fullscreen && matches!(ctx.site,Some("抖音"|"哔哩哔哩")) && !self.h.is_null() {
+            SetTimer(self.h,playback::RECHECK,750,None);
+        }
+        if self.c.auto && !ctx.fullscreen && matches!(ctx.kind,Some(0|4)) {
             if let Some(site)=ctx.site {
                 let key=center::playing_key(site);
-                if self.c.scenes.iter().any(|s|s.apps.contains(&key)){
-                    ctx.playing=playback::active(self.h,&ctx);
+                let check_play=self.c.scenes.iter().any(|s|s.apps.contains(&key));
+                let geometry=site=="哔哩哔哩";
+                if geometry || check_play {
+                    let state=playback::active(self.h,&ctx,geometry,check_play);
+                    playback::apply_state(&mut ctx,state);
+
                 }
             }
         }
@@ -2556,6 +2563,10 @@ fn main() {
                     }
                     updates::READY => app.version_result(),
                     playback::CHANGED=>app.sync(),
+                    WM_TIMER if msg.wParam==playback::RECHECK=>{
+                        KillTimer(h,playback::RECHECK);
+                        app.sync();
+                    }
                     WM_TIMER if msg.wParam == 52 => app.sync(),
                     v if v == TRAY + 4096 => match msg.lParam as u32 {
                         WM_LBUTTONUP => app.cmd(21, 0),

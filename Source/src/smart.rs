@@ -219,11 +219,17 @@ pub fn role(exe: &str, caption: &str, full: bool) -> Option<usize> {
 }
 #[derive(Default, Clone, PartialEq, Debug)]
 pub struct Context {
+    pub fullscreen:bool,
     pub playing:bool,
     pub site: Option<&'static str>,
     pub window: usize,
     pub exe: String,
     pub kind: Option<usize>,
+}
+pub unsafe fn window_title(h: HWND) -> String {
+    let mut text=[0u16;2048];
+    let len=GetWindowTextW(h,text.as_mut_ptr(),text.len() as i32);
+    String::from_utf16_lossy(&text[..len.max(0) as usize])
 }
 pub unsafe fn foreground(h: HWND) -> Option<Context> {
     let fg = GetForegroundWindow();
@@ -254,10 +260,9 @@ pub unsafe fn foreground(h: HWND) -> Option<Context> {
         .rsplit('\\')
         .next()?
         .to_lowercase();
-    let mut title = [0; 512];
-    if matches!(role(&exe, "", true), Some(2 | 6)) {
-        GetWindowTextW(fg, title.as_mut_ptr(), 512);
-    }
+    let caption = if matches!(role(&exe, "", true), Some(2 | 6)) {
+        window_title(fg)
+    } else { String::new() };
     let mut rect: RECT = zeroed();
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
@@ -272,11 +277,11 @@ pub unsafe fn foreground(h: HWND) -> Option<Context> {
                 && rect.top == mi.rcMonitor.top
                 && rect.right == mi.rcMonitor.right
                 && rect.bottom == mi.rcMonitor.bottom));
-    let caption = String::from_utf16_lossy(&title);
     ctx.kind = role(&exe, &caption, full);
     if role(&exe,"",false)==Some(2) {
         if let Some((site,k))=center::site(&caption) {
             ctx.site=Some(site);
+            ctx.fullscreen=full && matches!(k,0|4);
             ctx.kind=Some(if full && k==4 {1} else {k});
         }
     }
@@ -325,11 +330,11 @@ impl Config {
     }
     pub fn matching(&self, ctx: &Context) -> Option<usize> {
         if let Some(site)=ctx.site {
-            if ctx.playing && ctx.kind==Some(4) {
+            if ctx.playing && !ctx.fullscreen && matches!(ctx.kind,Some(0|4)) {
                 let playing=center::playing_key(site);
                 if let Some(i)=self.scenes.iter().position(|s|s.apps.contains(&playing)){return Some(i)}
             }
-            let key=center::site_key(site,ctx.kind==Some(1));
+            let key=center::site_key(site,ctx.fullscreen||ctx.kind==Some(1));
             if let Some(i)=self.scenes.iter().position(|s|s.apps.contains(&key)){return Some(i)}
         }
         if let Some(scoped) = browser_rule(&ctx.exe, ctx.kind) {
@@ -388,7 +393,7 @@ mod tests {
         assert_eq!(c.scenes.len(), 9);
         assert_eq!(c.scenes[0].keys[4], [12, 19, 0]);
         let ctx = Context {
-            playing:false, site: None,
+            fullscreen:false,playing:false, site: None,
             window: 0,
             exe: "kugou.exe".into(),
             kind: Some(5),
@@ -505,7 +510,7 @@ fn fixed_scene_matching() {
     c.selected = 1;
     c.auto = false;
     let ctx = Context {
-        playing:false, site: None,
+        fullscreen:false,playing:false, site: None,
         window: 1,
         exe: "douyin.exe".into(),
         kind: Some(0),
@@ -663,7 +668,7 @@ fn music_to_codex_roundtrip() {
         c.auto = auto;
         c.selected = 2;
         for (exe, index) in [("codex.exe", 9), ("cloudmusic.exe", 5), ("codex.exe", 9)] {
-            let ctx = Context { playing:false,site:None, window: index, exe: exe.into(), kind: role(exe, "", false) };
+            let ctx = Context { fullscreen:false,playing:false,site:None, window: index, exe: exe.into(), kind: role(exe, "", false) };
             c.selected = c.target(&ctx).unwrap();
             assert_eq!(c.selected, if auto { index } else { 2 });
         }
@@ -682,7 +687,7 @@ fn chat_media() {
     assert_eq!(&c.scenes[..9], &original);
     for exe in ["chatgpt.exe", "codex.exe"] {
         let ctx = Context {
-            playing:false, site: None,
+            fullscreen:false,playing:false, site: None,
             window: 1,
             exe: exe.into(),
             kind: role(exe, "", false),
@@ -783,7 +788,7 @@ fn scoped_rules_and_fallback() {
     c.selected = 2;
     c.bind("chrome.exe");
     let mut ctx = Context {
-        playing:false, site: None,
+        fullscreen:false,playing:false, site: None,
         window: 1,
         exe: "chrome.exe".into(),
         kind: Some(4),

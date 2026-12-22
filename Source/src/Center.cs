@@ -149,7 +149,7 @@ internal sealed class SceneCenter : Form {
         summary.Text=(data.automatic?"智能模式已开启":"当前为固定模式，开启智能模式后生效")+"   ·   待保存 "+n+" 项";
         if(row==null){preview.Clear();return;}
         if(row.key.EndsWith(" · 播放中")&&row.scene<0){
-            preview.Text="仅在窗口内播放、系统媒体来源与页面标题匹配时生效。暂停后恢复普通网站规则，全屏规则独立。暂不支持未上报媒体信息的页面。";return;
+            preview.Text="窗口播放时匹配系统媒体信息，必要时参考当前页面的音频标记。暂停后恢复普通网站规则，全屏规则独立。";return;
         }
         preview.Text=row.scene<0?"当前未指定场景，沿用原有智能识别规则。\r\n\r\n网站按浏览器标题识别，优先于浏览器分类和进程规则。未识别的网站仍使用原规则。":
             String.Join("\r\n",data.keys[row.scene]);
