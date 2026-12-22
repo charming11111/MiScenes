@@ -1328,11 +1328,8 @@ impl App {
             {
                 return;
             }
-            if (sending || deleting)
-                && !self
-                    .confirm
-                    .is_some_and(|(win, t)| win == fg as usize && t.elapsed().as_secs() < 60)
-            {
+            let authorized = self.confirm.is_some_and(|(win, t)| win == fg as usize && t.elapsed().as_secs() < 60);
+            if sending && !authorized {
                 self.operation_notice("请先听写 · 发送限当前对话 60 秒内");
                 self.text(18, "请先按住话筒听写");
                 return;
@@ -1359,7 +1356,9 @@ impl App {
                 )
                 .arg(target.to_string())
                 .arg(if deleting {
-                    if self.panel_voice {
+                    if !authorized {
+                        "--dismiss-only"
+                    } else if self.panel_voice {
                         "--erase-panel"
                     } else {
                         "--erase"
@@ -2433,6 +2432,9 @@ fn main() {
                             }
                         }
                         let problem=match msg.wParam {
+                            119|129=>"转写失败 · 按返回关闭提示",
+                            151=>"已关闭录音提示 · 可以重新听写",
+                            152=>"未确认关闭按钮 · 未删除文字",
                             102|122=>"前台窗口已变化 · 操作已取消",
                             111=>"音频不可用 · 请查看语音中心",
                             112=>"未收到完整音频 · 请重新按住话筒",
@@ -2470,12 +2472,13 @@ fn main() {
                                 141..=150 => "未删除，请确认仍在原听写框",
                                 120 => "已点击发送",
                                 124 => "对话已变化，取消发送",
+                                129 => problem,
                                 121..=130 => "未发送，请确认文字已出现且可发送",
                                 111 => "遥控器音频不可用 · 检查 VB-CABLE 和解码器",
                                 112 => "未收到遥控器音频 · 请重新按住话筒",
                                 113 => "请检查系统默认麦克风是否恢复",
                                 114 => "遥控器收音已结束",
-                                115..=118 => problem,
+                                115..=119 | 151 | 152 => problem,
                                 109 => "已结束听写",
                                 107 => "请检查 Codex 是否仍在听写",
                                 102 => "请保持 Codex 在前台",

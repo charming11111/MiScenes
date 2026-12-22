@@ -497,6 +497,88 @@ class MiVoice {
         }
         return null;
     }
+    // Scope Retry to the recording recovery row, never a generic chat retry.
+    static bool RetryRow(string marker,string action,System.Windows.Rect a,System.Windows.Rect b){
+        if(action!="重试"&&action!="Retry")return false;
+        bool view=marker=="查看录音"||marker=="View recording";
+        bool empty=marker=="未返回转写文本"||marker=="No transcript was returned";
+        if(!(view||empty)||a.IsEmpty||b.IsEmpty||b.Width<=0||b.Height<=0||a.Height<=0)return false;
+        return b.Left>=a.Right-2 && b.Height<=110 && b.Width<=180 &&
+            Math.Abs(a.Top+a.Height/2-b.Top-b.Height/2)<=Math.Max(a.Height,b.Height)*0.45 &&
+            (!view||b.Left-a.Right<=3*Math.Max(a.Height,b.Height));
+    }
+    static bool RetryChecks(){
+        var left=new System.Windows.Rect(741,50,66,24);
+        var button=new System.Windows.Rect(834,50,32,24);
+        return RetryRow("查看录音","重试",left,button)
+            &&RetryRow("未返回转写文本","重试",new System.Windows.Rect(52,50,122,24),button)
+            &&RetryRow("View recording","Retry",left,button)
+            &&!RetryRow("查看录音","发送",left,button)
+            &&!RetryRow("重新生成","重试",left,button)
+            &&!RetryRow("查看录音","重试",left,new System.Windows.Rect(834,90,32,24))
+            &&!RetryRow("查看录音","重试",button,left);
+    }
+    static A Recovery(A root,out bool blocked){
+        blocked=false;
+        var names=new[]{"重试","Retry","查看录音","View recording","未返回转写文本","No transcript was returned"};
+        var filter=new OrCondition(Array.ConvertAll(names,n=>(Condition)new PropertyCondition(A.NameProperty,n)));
+        var area=root.Current.BoundingRectangle;
+        var markers=new System.Collections.Generic.List<A>();
+        var buttons=new System.Collections.Generic.List<A>();
+        foreach(A e in root.FindAll(TreeScope.Descendants,filter)){
+            var r=e.Current.BoundingRectangle;
+            if(e.Current.IsOffscreen||r.IsEmpty||!area.Contains(r)||r.Top<area.Top+area.Height*.35)continue;
+            var name=e.Current.Name;
+            if(name=="重试"||name=="Retry"){
+                if(e.Current.ControlType==ControlType.Button)buttons.Add(e);
+            }else if(e.Current.ControlType==ControlType.Button||e.Current.ControlType==ControlType.Text){
+                markers.Add(e);
+                if(name=="未返回转写文本"||name=="No transcript was returned")blocked=true;
+            }
+        }
+        A found=null;
+        foreach(var button in buttons)foreach(var marker in markers){
+            if(!RetryRow(marker.Current.Name,button.Current.Name,marker.Current.BoundingRectangle,button.Current.BoundingRectangle))continue;
+            blocked=true;
+            if(found!=null&&!Object.ReferenceEquals(found,button))return null;
+            found=button;
+        }
+        return found;
+    }
+    static bool CloseNeighbor(string name,System.Windows.Rect r,System.Windows.Rect c){
+        if(name!="关闭"&&name!="忽略"&&name!="关闭提示"&&name!="Dismiss"&&name!="Close"&&name!="取消"&&name!="×")return false;
+        if(r.IsEmpty||c.IsEmpty||c.Height<=0||c.Width<=0)return false;
+        double size=Math.Max(r.Height,c.Height);
+        return c.Height<=r.Height*2 && c.Width<=size*2 && c.Left>=r.Right-2 && c.Left-r.Right<=size*1.5+8 &&
+            Math.Abs(c.Top+c.Height/2-r.Top-r.Height/2)<=size*.42;
+    }
+    static bool CloseChecks(){
+        var r=new System.Windows.Rect(834,50,32,24);
+        var c=new System.Windows.Rect(885,50,24,24);
+        return CloseNeighbor("关闭",r,c)&&CloseNeighbor("Dismiss",r,c)
+            &&!CloseNeighbor("发送",r,c)&&!CloseNeighbor("重试",r,c)
+            &&!CloseNeighbor("关闭",r,new System.Windows.Rect(885,5,24,24))
+            &&!CloseNeighbor("关闭",r,new System.Windows.Rect(985,50,24,24));
+    }
+    static int DismissFailedRecording(A root,IntPtr h){
+        bool blocked;var retry=Recovery(root,out blocked);
+        if(!blocked)return 0;
+        if(retry==null)return 12;
+        A close=null;
+        var row=retry.Current.BoundingRectangle;
+        foreach(A e in root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button))){
+            if(e.Current.IsOffscreen||!CloseNeighbor(e.Current.Name,row,e.Current.BoundingRectangle))continue;
+            if(close!=null)return 12;
+            close=e;
+        }
+        object invoke;
+        if(close==null||!close.TryGetCurrentPattern(InvokePattern.Pattern,out invoke)||
+            !close.Current.IsEnabled||close.Current.IsOffscreen||retry.Current.IsOffscreen||
+            !CloseNeighbor(close.Current.Name,retry.Current.BoundingRectangle,close.Current.BoundingRectangle)||
+            GetForegroundWindow()!=h)return 12;
+        ((InvokePattern)invoke).Invoke();
+        return 11;
+    }
     static int Confirm(A root,IntPtr h,string expected,Stopwatch timer){
         A send;var mic=Find(root,true,out send);object action;
         if(mic==null||send==null||!Match(mic.Current.Name,false)||!send.Current.IsEnabled||!send.TryGetCurrentPattern(InvokePattern.Pattern,out action)||
@@ -624,7 +706,7 @@ class MiVoice {
         if(args.Length==1&&args[0]=="--recover"){int rc=CaptureLease.Guard(0);AudioBridge.CheckCable();return rc;}
         if(args.Length==1&&(args[0]=="--bridge-test"||args[0]=="--guard-test"))
             using(var test=new AudioBridge(released))return test.Test(args[0]=="--guard-test");
-        if(args.Length==1&&args[0]=="--test")return TitleControl("conversation-header-control text-conversation-title")&&!TitleControl("conversation-header-control")&&!TitleControl("absolute inset-0 cursor-interaction")&&Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)?0:1;
+        if(args.Length==1&&args[0]=="--test")return RetryChecks()&&CloseChecks()&&TitleControl("conversation-header-control text-conversation-title")&&!TitleControl("conversation-header-control")&&!TitleControl("absolute inset-0 cursor-interaction")&&Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)?0:1;
         try{
             if(args.Length==1&&args[0]=="--test-playback"){
                 var q=new QuietPlayback();int old=q.Muted();float level=q.Level();
@@ -668,7 +750,13 @@ class MiVoice {
             if(args.Length!=2)return 2;
             if(args[1]!="--remote")root=A.FromHandle(h);
             if(args[1]=="--rows"||args[1]=="--prev"||args[1]=="--next"||args[1]=="--toggle")return Navigate(root,h,args[1]);
-            if(args[1]=="--erase"||args[1]=="--erase-panel")return EraseDraft(root,h,args[1]=="--erase-panel");
+            if(args[1]=="--dismiss-only"||args[1]=="--erase"||args[1]=="--erase-panel"){
+                if(GetForegroundWindow()!=h)return 2;
+                int dismissed=DismissFailedRecording(root,h);
+                if(dismissed!=0)return dismissed;
+                if(args[1]=="--dismiss-only")return 4;
+                return EraseDraft(root,h,args[1]=="--erase-panel");
+            }
             if(args[1]=="--focus-editor"){
                 for(int n=0;n<6&&GetForegroundWindow()==h;n++){
                     A send;var ed=Editor(root,Find(root,false,out send));
@@ -679,7 +767,9 @@ class MiVoice {
             }
             if(args[1]=="--probe-context"){var a=Conversation(root);Thread.Sleep(100);var b=Conversation(root);Console.WriteLine("known={0} stable={1}",a.Length>0,a==b);return a.Length>0&&a==b?0:4;}
             if(args[1]=="--probe"){Console.WriteLine("context={0} collapsed={1}",Conversation(root).Length>0,Collapsed(root));A send;var mic=Find(root,false,out send);Console.WriteLine("found={0} popup={1} editor={2}",mic!=null,popup,Editor(root,mic)!=null);return 0;}
-            if(args[1]=="--confirm"||args[1]=="--panel"){popup=args[1]=="--panel";
+            if(args[1]=="--confirm"||args[1]=="--panel"){
+            bool blocked;Recovery(root,out blocked);if(blocked)return 9;
+            popup=args[1]=="--panel";
             var timer=Stopwatch.StartNew();
             var expected=System.IO.File.ReadAllLines(VoicePath(h))[0];
             if(expected.Length==0||Conversation(root)!=expected)return 4;
@@ -711,6 +801,7 @@ class MiVoice {
             for(int attempt=0;;attempt++){
                 if(GetForegroundWindow()!=h||(remote?bridge.Cancelled:released.WaitOne(0)))return 2;
                 if(Invoke(root,h,false)){if(remote)bridge.Invoked();break;}
+                if(attempt==0){bool blocked;Recovery(root,out blocked);if(blocked)return 19;}
                 if(attempt>=7)return 3;
                 if(remote)Thread.Sleep(120);else if(released.WaitOne(150))return 3;
             }
