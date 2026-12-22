@@ -17,7 +17,7 @@ impl Flow{
     pub fn valid(&self)->bool{
         !self.name.trim().is_empty() && self.name.chars().count()<=20 && !self.name.chars().any(char::is_control)
         && (1..=32).contains(&self.steps.len()) && self.steps.iter().all(|s|
-        matches!(s.kind.as_str(),"app"|"file"|"folder"|"url"|"delay"|"keys"|"volume"|"wait"|"play"|"mouse"|"ready"|"text"|"if"|"unless"|"focus"|"click"|"quicker")
+        matches!(s.kind.as_str(),"app"|"file"|"folder"|"url"|"delay"|"keys"|"volume"|"wait"|"play"|"mouse"|"ready"|"text"|"if"|"unless"|"focus"|"click"|"quicker"|"point"|"rightPoint"|"ifTitle"|"unlessTitle"|"waitTitle")
         && s.value.len()<=8192&&s.app.len()<=4096&&!s.value.chars().chain(s.app.chars()).any(char::is_control))
     }
 }
@@ -36,9 +36,19 @@ impl Config{
         self.flows.retain(|k,_|used.contains(k));
     }
 }
+enum Running { Idle, Starting, Active(std::process::ChildStdin), Stopping }
+static RUN:std::sync::Mutex<Running>=std::sync::Mutex::new(Running::Idle);
+pub fn interrupt()->bool {
+    let mut run=RUN.lock().unwrap();
+    match &*run {
+        Running::Idle=>false,
+        Running::Active(input)=>{let _=input;*run=Running::Stopping;true},
+        _=>{*run=Running::Stopping;true}
+    }
+}
 static QUEUE:std::sync::Mutex<Vec<Reply>>=std::sync::Mutex::new(Vec::new());
 type Edit=(usize,usize,usize,bool);
-struct Reply{center:Option<bool>,run:bool,edit:Option<Edit>,ok:bool,msg:String}
+struct Reply{find:bool,center:Option<bool>,run:bool,edit:Option<Edit>,ok:bool,msg:String}
 unsafe extern "system" fn find_codex(h:HWND,out:isize)->i32{
     use windows_sys::Win32::System::Threading::*;
     if IsWindowVisible(h)==0||GetWindowTextLengthW(h)==0||!GetWindow(h,GW_OWNER).is_null(){return 1}
@@ -146,6 +156,13 @@ impl App{
         EnableWindow(self.h,0);
         self.flow_process(vec!["--flow-edit".into(),if app{"app"}else{"sequence"}.into(),caption],data,Some((i,k,slot,p.global)));
     }
+    pub(super) unsafe fn find_mappings(&mut self){
+        if editing(){return}
+        let data=mapping_index(&self.c);
+        EDITING.store(true,Ordering::Release);
+        EnableWindow(self.h,0);
+        self.flow_process(vec!["--flow-find".into()],data.to_string(),None);
+    }
     pub(super) unsafe fn begin_center(&mut self,panel:bool,data:String){
         EDITING.store(true,Ordering::Release);
         EnableWindow(self.h,0);
@@ -158,27 +175,51 @@ impl App{
     }
     unsafe fn flow_process(&self,args:Vec<String>,data:String,edit:Option<Edit>){
         let path=self.path.with_file_name("MiVoice.exe");let window=self.h as usize;
+        let running=args[0]=="--flow-run";
+        let dark=view::dark_mode();
+        if running {
+            let mut state=RUN.lock().unwrap();
+            if !matches!(*state,Running::Idle){return}
+            *state=Running::Starting;
+        }
         std::thread::spawn(move||{
             let r=(||->std::io::Result<_>{
-                let mut p=Command::new(path).args(&args).creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+                let mut cmd=Command::new(path);
+                cmd.args(&args).env("MISCENES_DARK",if dark{"1"}else{"0"});
+                if running {cmd.arg("--interruptible");}
+                let mut p=cmd.creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
                 let _=AllowSetForegroundWindow(p.id());
-                p.stdin.take().unwrap().write_all(data.as_bytes())?;
+                let mut input=p.stdin.take().unwrap();
+                if running {
+                    if matches!(*RUN.lock().unwrap(),Running::Stopping) {
+                        drop(input);
+                    } else {
+                        writeln!(input,"{}",data)?;
+                        let mut state=RUN.lock().unwrap();
+                        if matches!(*state,Running::Starting){*state=Running::Active(input);}
+                    }
+                }else{input.write_all(data.as_bytes())?;drop(input);}
                 p.wait_with_output()
             })();
+            if running {*RUN.lock().unwrap()=Running::Idle;}
             let (ok,msg)=match r{Ok(o)=>(o.status.success(),String::from_utf8_lossy(&o.stdout).into_owned()),Err(e)=>(false,e.to_string())};
-            QUEUE.lock().unwrap().push(Reply{center:(args[0]=="--center").then(||args[1]=="panel"),run:args[0]=="--flow-run",edit,ok,msg});
+            QUEUE.lock().unwrap().push(Reply{find:args[0]=="--flow-find",center:(args[0]=="--center").then(||args[1]=="panel"),run:args[0]=="--flow-run",edit,ok,msg});
             PostMessageW(window as HWND,DONE,0,0);
         });
     }
     pub(super) unsafe fn flow_done(&mut self){
-        let Some(Reply{center,run,edit,ok,msg})=QUEUE.lock().unwrap().pop() else{return};
-        if edit.is_some()||center.is_some(){EnableWindow(self.h,1);SetForegroundWindow(self.h);EDITING.store(false,Ordering::Release);}
+        let Some(Reply{find,center,run,edit,ok,msg})=QUEUE.lock().unwrap().pop() else{return};
+        if find||edit.is_some()||center.is_some(){EnableWindow(self.h,1);SetForegroundWindow(self.h);EDITING.store(false,Ordering::Release);}
+        if find {
+            if !ok { alert(self.h,"无法打开映射搜索"); }
+            return;
+        }
         if let Some(panel)=center{
             if !ok{alert(self.h,"无法打开设置窗口，请检查 MiVoice.exe")}
             else if let Err(e)=self.save_center(panel,&msg){alert(self.h,e)}
             return
         }
-        if run&&!self.prefs.quiet_ops{self.operation_notice(if ok{"操作已完成"}else{"操作失败，请检查映射"});}
+        if run&&!self.prefs.quiet_ops{self.operation_notice(if msg.contains("已取消"){"组合操作已中止"}else if ok{"操作已完成"}else{"操作失败，请检查映射"});}
         if !ok{self.text(18,if msg.is_empty(){"操作未完成，请检查目标窗口或稍后再试"}else{&msg});return}
         if let Some((i,k,j,global))=edit{
             if msg.is_empty(){return}
@@ -244,4 +285,28 @@ fn flow_compatibility(){
     f.steps[0].disabled=true;
     f.steps.push(Step{kind:"url".into(),value:"https://example.org".into(),app:"@previous".into(),disabled:false});
     assert_eq!(f,serde_json::from_slice(&serde_json::to_vec(&f).unwrap()).unwrap());
+}
+
+fn mapping_index(c:&Config)->serde_json::Value {
+    let mut rows=Vec::new();
+    for scene in &c.scenes {
+        for (i,key) in KEYS.iter().enumerate(){
+            for (j,gesture) in ["单击","双击","长按"].iter().enumerate(){
+                let a=scene.keys[i][j];let g=c.global[i][j];
+                if a==0 && g==0 {continue}
+                let note=if g==0 {String::new()}else if a!=0&&a!=g {format!("冲突 · 覆盖 {}",c.label(a))}else{"全局".to_string()};
+                rows.push([scene.name.clone(),key.to_string(),gesture.to_string(),c.label(if g==0{a}else{g}),note]);
+            }
+        }
+    }
+    serde_json::json!(rows)
+}
+#[test]
+fn mapping_conflicts(){
+    let mut c=Config::default();
+    c.scenes[0].keys[0][0]=1;
+    c.global[0][0]=2;
+    let r=mapping_index(&c);
+    assert_eq!(r[0][3],c.label(2));
+    assert!(r[0][4].as_str().unwrap().contains("冲突"));
 }

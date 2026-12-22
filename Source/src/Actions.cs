@@ -12,7 +12,7 @@ using A=System.Windows.Automation.AutomationElement;
 
 internal partial class FlowWindow {
     static bool ElementStep(string k){return k=="click"||k=="focus"||k=="ready"||k=="if"||k=="unless";}
-    static bool Targeted(string k){return k=="keys"||k=="text"||k=="mouse"||ElementStep(k);}
+    static bool Targeted(string k){return PointStep(k)||TitleStep(k)||k=="keys"||k=="text"||k=="mouse"||ElementStep(k);}
     static bool Matches(A e,string token){
         if(token.Length==0)return false;
         return token[0]=='#'?e.Current.AutomationId==token.Substring(1):e.Current.Name==token.TrimStart('=');
@@ -121,7 +121,7 @@ internal partial class FlowWindow {
             f.Controls.Add(box);
             f.Controls.Add(new Label{Text="{date}   {time}   {clipboard}   {selection}",Bounds=new Rectangle(12,177,480,28)});
             Btn(f,"确定",374,206,112,()=>{val.Text=box.Text.Replace("\r\n","\\n");f.Close();},true);
-            f.ShowDialog(this);
+            f.BackColor=StudioStyle.Paper;f.ForeColor=StudioStyle.Ink;StudioStyle.Apply(f);f.ShowDialog(this);
         }
     }
     void RecordSeries(){
@@ -146,7 +146,7 @@ internal partial class FlowWindow {
             rows.MouseWheel+=(s,e)=>append("mouse",e.Delta>0?"上滚":"下滚");
             rows.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.XButton1||e.Button==MouseButtons.XButton2)append("mouse",e.Button==MouseButtons.XButton1?"X1":"X2");};
             Btn(f,"加入步骤",335,248,118,()=>{foreach(FlowStep x in rows.Items)list.Items.Add(x);f.Close();},true);
-            f.ShowDialog(this);
+            f.BackColor=StudioStyle.Paper;f.ForeColor=StudioStyle.Ink;StudioStyle.Apply(f);f.ShowDialog(this);
         }
     }
 }

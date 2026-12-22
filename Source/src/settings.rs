@@ -171,6 +171,8 @@ impl App {
             self.about_action(id);
             return;
         }
+        if id==326 {self.find_mappings();return;}
+        if id==325 {self.page_settings=4;view::update(self);return;}
         if (84..=86).contains(&id) || id == 319 {
             self.page_settings = if id==319 {3} else {id - 84};
             view::update(self);

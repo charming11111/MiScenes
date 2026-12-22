@@ -113,7 +113,7 @@ internal sealed class AppPicker:Form{
         desktop=desktopOnly;Text=desktop?"选择文件或网址的打开程序":"选择应用";
         Font=new Font("Microsoft YaHei UI",10);ClientSize=new Size(650,530);
         StartPosition=FormStartPosition.CenterParent;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
-        BackColor=Color.FromArgb(244,246,252);ForeColor=Color.FromArgb(31,42,73);
+        BackColor=StudioStyle.Paper;ForeColor=StudioStyle.Ink;Shown+=(s,e)=>StudioStyle.Apply(this);
         Controls.AddRange(new Control[]{query,filter,list,path,status});
         Controls.Add(new Label{Text="搜索应用",Bounds=new Rectangle(20,23,85,29)});
         query.SetBounds(104,20,350,30);filter.SetBounds(465,20,165,32);
@@ -122,13 +122,13 @@ internal sealed class AppPicker:Form{
         list.DrawItem+=(o,e)=>{
             if(e.Index<0||e.Index>=list.Items.Count)return;
             var item=(AppEntry)list.Items[e.Index];var r=e.Bounds;int unit=r.Height;
-            e.Graphics.FillRectangle((e.State&DrawItemState.Selected)!=0?Brushes.Lavender:Brushes.White,r);
+            using(var brush=new SolidBrush((e.State&DrawItemState.Selected)!=0?StudioStyle.Tint:StudioStyle.Card))e.Graphics.FillRectangle(brush,r);
             Icon ico;
             if(!icons.TryGetValue(item.Path,out ico))icons[item.Path]=ico=AppCatalog.IconFor(item.Path);
             e.Graphics.DrawIcon(ico??SystemIcons.Application,new Rectangle(unit/5,r.Top+unit/5,unit*3/5,unit*3/5));
             var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine;
             TextRenderer.DrawText(e.Graphics,item.Name+(item.Running?"   ·   运行中":""),Font,new Rectangle(unit,r.Top,r.Width-unit-8,unit/2),ForeColor,flags|TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(e.Graphics,item.Path,Font,new Rectangle(unit,r.Top+unit/2,r.Width-unit-8,unit/2),Color.SlateGray,flags|TextFormatFlags.PathEllipsis);
+            TextRenderer.DrawText(e.Graphics,item.Path,Font,new Rectangle(unit,r.Top+unit/2,r.Width-unit-8,unit/2),StudioStyle.Muted,flags|TextFormatFlags.PathEllipsis);
         };
         status.SetBounds(20,375,610,26);status.Text="正在读取本机应用…";
         path.SetBounds(20,407,508,32);path.Text=initial;

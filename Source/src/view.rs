@@ -191,6 +191,7 @@ pub unsafe fn hover(h: HWND, b: isize) {
     })
 }
 thread_local! {static DARK:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+pub fn dark_mode()->bool { DARK.get() }
 pub fn set_theme(index: usize) {
     let dark = match index {
         1 => true,
@@ -455,16 +456,38 @@ impl Canvas {
     unsafe fn settings_panel(&self, v: &mut View) {
         self.txt(234, 24, 200, "软件设置", 23, INK, true);
         self.action(v, 70, [749, 21, 134, 38], "返回遥控器", "@\u{e72b}", false);
-        for (i, s) in ["常规", "操控", "管理", "关于"].into_iter().enumerate() {
+        for (i, s) in ["常规", "操控", "管理", "关于", "入门"].into_iter().enumerate() {
             let sel = v.page_settings == i;
             self.btn(
                 v,
-                if i == 3 { 319 } else { 84 + i },
-                [362 + 94 * i as i32, 21, 86, 38],
+                match i {3=>319,4=>325,_=>84+i},
+                [353 + 78 * i as i32, 21, 72, 38],
                 s,
                 if sel { BLUE } else { WHITE },
                 if sel { WHITE } else { SOFT },
             );
+        }
+        if v.page_settings == 4 {
+            self.rect([244,80,635,84],16,TINT);
+            self.txt(265,91,555,"开始使用 MiScenes",21,INK,true);
+            self.txt(265,125,580,"按顺序检查连接、场景和语音。以后可在「设置 → 入门」重新打开。",14,SOFT,false);
+            let rows=[
+                (if v.direct {"遥控器已直连"}else{"检查遥控器连接"},"按方向键唤醒，在按键记录里核对按键名称。","按键记录",303),
+                ("设置智能场景","按网站或应用自动切换。关闭智能模式即可固定场景。","应用适配",323),
+                ("查找和修改映射","选择实体键，分别设置单击、双击和长按。全局优先。","搜索与冲突",326),
+                ("测试语音输入","检查虚拟声卡并试录。按住话筒说话，松开后核对文字。","语音中心",308),
+            ];
+            for (i,(title,body,action,id)) in rows.into_iter().enumerate(){
+                let y=177+80*i as i32;
+                self.rect([244,y,635,72],14,WHITE);
+                self.rect([258,y+19,34,34],10,TINT);
+                self.label([258,y+19,34,34],&format!("{:02}",i+1),14,true,BLUE,true);
+                self.txt(307,y+8,400,title,16,INK,true);
+                self.txt(307,y+36,426,body,13,SOFT,false);
+                self.btn(v,id,[741,y+16,124,40],action,TINT,BLUE);
+            }
+            self.btn(v,70,[679,507,200,42],"完成 · 返回遥控器",BLUE,WHITE);
+            return;
         }
         if v.page_settings == 3 {
             self.rect([244,88,635,131],16,WHITE);
@@ -584,6 +607,7 @@ impl Canvas {
                 }
             }
             self.txt(245, 410, 300, "连接与诊断", 15, SOFT, true);
+            self.btn(v,326,[660,404,217,36],"搜索映射与检查冲突",TINT,BLUE);
             self.rect([244, 446, 635, 70], 16, WHITE);
             self.txt(
                 265,
@@ -1214,9 +1238,17 @@ fn render_and_check_targets() {
             std::slice::from_raw_parts(bits as *const u8, 906 * 568 * 4),
         )
         .unwrap();
-        assert_eq!(hit(677 + 40 * 65536),319);
+        assert_eq!(hit(610 + 40 * 65536),319);
+        assert_eq!(hit(690 + 40 * 65536),325);
         for theme in [0,1] {
             set_theme(theme);
+            UI.with_borrow_mut(|v| v.page_settings=4);
+            render(dc);
+            GdiFlush();
+            for (y,id) in [(205,303),(290,323),(370,326),(450,308),(525,70)]{
+                assert_eq!(hit(800+y*65536),id);
+            }
+            fs::write(format!(".build/start-{theme}.bgra"),std::slice::from_raw_parts(bits as *const u8,906*568*4)).unwrap();
             UI.with_borrow_mut(|v| v.page_settings=3);
             render(dc);
             GdiFlush();

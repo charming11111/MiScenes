@@ -6,7 +6,7 @@ foreach ($flag in '--test','--test-routes','--test-cues','--check-local-cues') {
     if ($p.ExitCode -ne 0) { throw "$flag failed ($($p.ExitCode))" }
     Write-Output "$flag OK"
 }
-$single = "$root\MiScenes-Single-0.8-beta.2-x64.exe"
+$single = "$root\MiScenes-Single-0.9-beta.2-x64.exe"
 if (Test-Path $single) {
     $p = Start-Process $single -WindowStyle Hidden -PassThru -Wait -ArgumentList '--verify'
     if ($p.ExitCode -ne 0) { throw 'Single-file verification failed' }

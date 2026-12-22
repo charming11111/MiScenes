@@ -1522,6 +1522,11 @@ impl App {
             self.pressed.remove(&code);
         }
         if flows::editing(){return}
+        if down && code==self.c.codes[7] && flows::interrupt(){
+            self.g[7]=Default::default();
+            self.text(18,"正在中止组合操作");
+            return;
+        }
         if self.desk.is_some(){self.desk_key(code,down);return}
         if down {
             self.raw_count += 1;
@@ -2151,6 +2156,7 @@ fn main() {
         if use_q && !path.with_file_name("scenes.previous.json").exists() {
             let _ = c.save(&path.with_file_name("scenes.previous.json"));
         }
+        let first_start=!path.with_file_name("settings.json").exists() && !prefs.tray && !std::env::args().any(|a|a=="--login"||a=="--safe");
         let mut app = App {
             scene_menu: None,
             picker: None,
@@ -2240,6 +2246,11 @@ fn main() {
                 "普通模式保留系统原键 · 点防误触使用前台媒体小窗"
             },
         );
+        if first_start {
+            app.preference(70);
+            app.preference(325);
+            let _=app.prefs.save(&app.path.with_file_name("settings.json"));
+        }
         if !app.prefs.tray {
             ShowWindow(h, SW_SHOW);
         }

@@ -28,8 +28,8 @@ internal sealed class SceneCenter : Form {
         public string[] scenes {get;set;}
         public string[][] keys {get;set;}
     }
-    static readonly Color Blue=Color.FromArgb(61,88,238), Ink=Color.FromArgb(29,39,69),
-        Muted=Color.FromArgb(85,100,132), Pale=Color.FromArgb(230,236,255), Paper=Color.FromArgb(244,246,252);
+    static readonly Color Blue=Color.FromArgb(61,88,238), Ink=StudioStyle.Ink,
+        Muted=StudioStyle.Muted, Pale=StudioStyle.Tint, Paper=StudioStyle.Paper;
     readonly Model data;
     readonly bool grid;
     readonly Dictionary<string,int> initial=new Dictionary<string,int>();
@@ -52,13 +52,13 @@ internal sealed class SceneCenter : Form {
     }
     Button Btn(string text,int x,int y,int w,int h,bool primary,Action run){
         var b=Place(new Button{Text=text,FlatStyle=FlatStyle.Flat,BackColor=primary?Blue:Pale,
-            ForeColor=primary?Color.White:Blue,Cursor=Cursors.Hand,UseMnemonic=false,AutoEllipsis=true},x,y,w,h);
+            ForeColor=primary?Color.White:StudioStyle.Accent,Cursor=Cursors.Hand,UseMnemonic=false,AutoEllipsis=true},x,y,w,h);
         b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>run();return b;
     }
     SceneCenter(Model m,bool panel){
         data=m;grid=panel;
         SuspendLayout();
-        AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
+        AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;Shown+=(s,e)=>StudioStyle.Apply(this);
         StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Microsoft YaHei UI",10);BackColor=Paper;ForeColor=Ink;
         Text=panel?"MiScenes · 快捷面板":"MiScenes · 应用适配中心";
@@ -95,12 +95,12 @@ internal sealed class SceneCenter : Form {
             if(e.Index<0||e.Index>=list.Items.Count)return;
             var row=(Row)list.Items[e.Index];bool sel=(e.State&DrawItemState.Selected)!=0;
             var rect=e.Bounds;
-            using(var b=new SolidBrush(sel?Pale:Color.White))e.Graphics.FillRectangle(b,rect);
+            using(var b=new SolidBrush(sel?Pale:StudioStyle.Card))e.Graphics.FillRectangle(b,rect);
             var flags=TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis;
             int w=rect.Width/3;
-            TextRenderer.DrawText(e.Graphics,row.name,Font,new Rectangle(8,rect.Top,rect.Width-w-8,rect.Height),sel?Blue:Ink,flags);
+            TextRenderer.DrawText(e.Graphics,row.name,Font,new Rectangle(8,rect.Top,rect.Width-w-8,rect.Height),sel?StudioStyle.Accent:Ink,flags);
             string tag=(row.key.EndsWith(".exe")?"应用":"网站")+(row.scene>=0?" ●":"");
-            TextRenderer.DrawText(e.Graphics,tag,Font,new Rectangle(rect.Right-w,rect.Top,w-9,rect.Height),row.scene>=0?Blue:Muted,flags|TextFormatFlags.Right);
+            TextRenderer.DrawText(e.Graphics,tag,Font,new Rectangle(rect.Right-w,rect.Top,w-9,rect.Height),row.scene>=0?StudioStyle.Accent:Muted,flags|TextFormatFlags.Right);
         };
         Place(list,28,155,286,257);
         var add=Btn("＋ 从电脑添加应用",28,422,286,38,false,()=>{
@@ -191,7 +191,7 @@ internal sealed class SceneCenter : Form {
     void SelectCell(int index){
         selected=index;
         for(int i=0;i<9;i++){
-            var b=cells[i];b.Text=data.layout[i].name;b.BackColor=i==index?Blue:Color.White;b.ForeColor=i==index?Color.White:Ink;
+            var b=cells[i];b.Text=data.layout[i].name;b.BackColor=i==index?Blue:StudioStyle.Card;b.ForeColor=i==index?Color.White:Ink;
         }
         var tile=data.layout[index];
         heading.Text="第 "+(index/3+1)+" 行  ·  第 "+(index%3+1)+" 列";
