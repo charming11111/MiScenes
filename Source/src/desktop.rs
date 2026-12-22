@@ -47,7 +47,7 @@ impl App{
                 match status.code().unwrap_or(0){
                     1=>self.pointer_mode(true),
                     2=>{send(flows::HOME);},
-                    x @ (3|5)=>{self.c.cycle(x==5);self.temporary_scene=Some(self.ctx.window);self.blocked=false;self.refresh();self.operation_notice(&self.c.scenes[self.c.selected].name);},
+                    x @ (3|5)=>{self.c.cycle(x==5);self.temporary_scene=Some(self.ctx.window);self.blocked=false;self.refresh();self.scene_notice();},
                     4=>{send(15);},
                     n @ 6..=8=>{let a=actions[n as usize-6];if a>=flows::BASE{self.run_flow(a,fg);}else{send(a);}},
                     20|21=>self.operation_notice("控件不可用 · 可切换鼠标模式"),

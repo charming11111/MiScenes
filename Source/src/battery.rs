@@ -46,6 +46,7 @@ impl App {
                 self.low_warned = Shell_NotifyIconW(NIM_MODIFY, &balloon) != 0;
             }
         }
+        view::osd::set_battery(next);
         if self.battery != next {
             self.battery = next;
             self.update_tip();

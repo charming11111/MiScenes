@@ -232,6 +232,14 @@ fn tint(c: u32, text: bool) -> u32 {
         _ => c,
     }
 }
+fn battery_tint(level: Option<u8>) -> u32 {
+    match level {
+        Some(0..=20) => 0xffe6ea,
+        Some(21..=79) => 0xfff7c5,
+        Some(_) => 0xe1faeb,
+        None => 0xf4f7fa,
+    }
+}
 fn battery_colors(level: Option<u8>) -> (u32, u32, u32) {
     match level {
         None => (0x94a3b8, 0xf1f5f9, 0x53617a),
@@ -634,7 +642,7 @@ impl Canvas {
             ),
             (
                 "操作提示",
-                "鼠标模式、Codex 唤起异常和组合操作共用浮窗",
+                "模式切换、操作反馈和异常提示，附遥控器电量",
                 Some(!v.prefs.hide_osd),
             ),
         ]
@@ -797,12 +805,7 @@ impl Canvas {
         self.rect(
             [155, 30, 42, 20],
             4,
-            match v.battery {
-                Some(0..=20) => 0xffe6ea,
-                Some(21..=79) => 0xfff7c5,
-                Some(_) => 0xe1faeb,
-                None => 0xf4f7fa,
-            },
+            battery_tint(v.battery),
         );
         if let Some(n @ 1..=100) = v.battery {
             let width = (42 * n as i32 + 50) / 100;

@@ -888,7 +888,8 @@ impl App {
             16 => {
                 self.paused = !self.paused;
                 self.ctx = Default::default();
-                self.refresh()
+                self.refresh();
+                self.mode_notice(if self.paused {"映射已暂停"} else {"映射已恢复"});
             }
             17 => {
                 ShowWindow(self.h, SW_HIDE);
@@ -1180,6 +1181,7 @@ impl App {
             self.scene_top=scene_top(self.scene_top,self.c.scenes.len(),self.c.selected);
             self.blocked=false;
             self.refresh();
+            self.scene_notice();
             self.text(18,"临时切换 · 更换前台窗口后恢复智能匹配");
             return;
         }

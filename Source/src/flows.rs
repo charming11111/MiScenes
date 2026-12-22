@@ -64,6 +64,12 @@ fn log_focus(msg:&str){
     }
 }
 impl App{
+    pub(super) unsafe fn mode_notice(&self,text:&str){
+        if !self.prefs.quiet_mode { self.operation_notice(text); }
+    }
+    pub(super) unsafe fn scene_notice(&self){
+        self.mode_notice(&format!("场景 · {}",self.c.scenes[self.c.selected].name));
+    }
     pub(super) unsafe fn operation_notice(&self,text:&str){
         if !self.prefs.hide_osd{view::osd::notice(text);}
     }
