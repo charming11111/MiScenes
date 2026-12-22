@@ -16,3 +16,5 @@ target/
 /App/*.dll
 /App/LICENSE.txt
 /App/NAudio-LICENSE.txt
+
+**/mic-cable.txt

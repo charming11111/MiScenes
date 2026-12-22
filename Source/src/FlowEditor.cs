@@ -78,11 +78,11 @@ internal partial class FlowWindow {
             bool link=Content(k);
             source.Visible=link;app.Visible=choose.Visible=link&&source.SelectedIndex==2;
             val.ReadOnly=k=="keys";val.Enabled=has&&k!="play";
-            browse.Enabled=k=="app"||k=="wait"||k=="file"||k=="folder";
+            browse.Enabled=ElementStep(k)||k=="text"||k=="app"||k=="wait"||k=="file"||k=="folder";
             browse.Visible=browse.Enabled;
         val.Width=browse.Enabled?browse.Left-val.Left-6:source.Width;
-        browse.Text=k=="app"||k=="wait"?"选择应用":"浏览";
-            field.Text=k=="keys"?"点击下面的输入框，再按一组快捷键":k=="delay"?"等待时间（毫秒）":k=="volume"?"音量（0–100）":k=="url"?"网址（HTTP / HTTPS）":k=="play"?"切换系统媒体播放状态":"目标路径（可手动填写）";
+        browse.Text=ElementStep(k)?"拾取":k=="text"?"编辑":k=="app"||k=="wait"?"选择应用":"浏览";
+            field.Text=ElementStep(k)?"控件名称或 #自动化ID":k=="quicker"?"quicker:runaction: 动作链接":k=="mouse"?"X1、X2、上滚 或 下滚":k=="text"?"预设文字 · 支持变量":k=="keys"?"点击下面的输入框，再按一组快捷键":k=="delay"?"等待时间（毫秒）":k=="volume"?"音量（0–100）":k=="url"?"网址（HTTP / HTTPS）":k=="play"?"切换系统媒体播放状态":"目标路径（可手动填写）";
             tip.Text=!has?"点击「添加操作」创建第一步。":link?
                 (source.SelectedIndex==1?"沿用上一步应用  ·  "+(prev==""?"未找到，请重新选择":AppCatalog.Short(prev)):source.SelectedIndex==0?"用系统默认程序打开。后续需要快捷键时请指定应用或加等待窗口。":"可从应用列表选择，也可直接填写 EXE 路径。"):
                 k=="keys"?"目标窗口失去焦点时停止发送。单步测试需要前面有目标应用。":
@@ -94,7 +94,7 @@ internal partial class FlowWindow {
     }
     void EditValue(){
         if(loading||Current==null)return;
-        Current.value=val.Text.Trim().Trim('"');
+        Current.value=Current.kind=="text"?val.Text:val.Text.Trim().Trim('"');
         Current.app=Content(Current.kind)?(source.SelectedIndex==1?PreviousApp:source.SelectedIndex==2?(String.IsNullOrWhiteSpace(app.Text)?"@missing":app.Text.Trim().Trim('"')):""):"";
         Current.disabled=!enabledStep.Checked;
         one.Enabled=!Current.disabled;list.Invalidate();Report("修改已记入步骤，保存后生效");
@@ -116,6 +116,7 @@ internal partial class FlowWindow {
         Report(list.Items.Count==0?"列表为空，请添加步骤或取消编辑。":"已删除步骤");
     }
     void Pick(bool program){
+        if(!program&&(ElementStep(Current.kind)||Current.kind=="text")){ExtendedEditor();return;}
         if(program||Current.kind=="app"||Current.kind=="wait"){
             using(var picker=new AppPicker(program?app.Text:val.Text,program)){
                 if(picker.ShowDialog(this)!=DialogResult.OK)return;
@@ -166,13 +167,13 @@ internal partial class FlowWindow {
             string prev=Previous(index);
             if(s.app==PreviousApp){Check(prev!=""&&!AppCatalog.Package(prev),"请先指定上一步的应用");s.app=prev;}
             data.steps=new List<FlowStep>{s};
-            if(s.kind=="keys"){
+            if(Targeted(s.kind)){
                 Check(prev!=""&&Existing(prev)!=IntPtr.Zero,"请先运行目标应用，再单步测试快捷键");
                 data.steps.Insert(0,new FlowStep{kind="wait",value=prev});
             }
         }
         ValidateFlow(data);
-        Check(data.steps.First(x=>!x.disabled).kind!="keys","测试时请先添加目标应用");
+        Check(!Targeted(data.steps.First(x=>!x.disabled).kind),"测试时请先添加目标应用");
         if(MessageBox.Show(this,"将实际执行"+(single?"选中步骤":"全部已启用步骤")+"，继续吗？","MiScenes",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
         running=true;cancelRun=false;run.Text="停止测试";left.Enabled=details.Enabled=title.Enabled=save.Enabled=one.Enabled=false;
         Task.Run(()=>{
@@ -199,6 +200,7 @@ internal partial class FlowWindow {
         Caption(left,"按顺序执行   ·   可拖动排序",13,12,211,32);
         var menu=new ContextMenuStrip{Font=Font,ShowImageMargin=false};
         foreach(var k in Types){string captured=k;menu.Items.Add(Label(k),null,(o,e)=>{try{Insert(captured);}catch(Exception ex){Report(ex.Message,true);}});}
+        menu.Items.Add("录制连续快捷键…",null,(o,e)=>RecordSeries());
         add=Btn(left,"＋ 添加操作",221,10,125,()=>menu.Show(add,0,add.Height),true);
         Place(left,list,10,56,337,293);list.DrawMode=DrawMode.OwnerDrawFixed;list.ItemHeight=56;list.IntegralHeight=false;list.BorderStyle=BorderStyle.None;
         list.DrawItem+=DrawRow;list.SelectedIndexChanged+=(o,e)=>LoadRow();

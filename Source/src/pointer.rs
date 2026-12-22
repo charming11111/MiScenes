@@ -39,6 +39,8 @@ pub struct Pointer {
     pub active: bool,
     pub dragging: bool,
     pub speed: usize,
+    accel:usize,
+    held_button:Option<(usize,u32,u32,usize,Instant)>,
     motion: Option<(usize, u64)>,
     hold: Option<Hold>,
 }
@@ -68,7 +70,7 @@ impl Pointer {
         if elapsed < 160 {
             return None;
         }
-        Some(delta(i, elapsed, self.speed))
+        Some(delta(i, match self.accel {1=>elapsed/2,2=>elapsed*2,_=>elapsed}, self.speed))
     }
 }
 pub(super) unsafe fn send_mouse(flags: u32, dx: i32, dy: i32) -> bool {
@@ -111,7 +113,20 @@ impl App {
         }
     }
 
+    pub(super) unsafe fn release_button(&mut self){
+        if let Some((_,flag,data,_,_))=self.pointer.held_button.take(){
+            let mut input:INPUT=zeroed();input.r#type=INPUT_MOUSE;input.Anonymous.mi.dwFlags=flag;input.Anonymous.mi.mouseData=data;
+            if SendInput(1,&input,size_of::<INPUT>() as i32)==0{SendInput(1,&input,size_of::<INPUT>() as i32);}
+            KillTimer(self.h,69);
+        }
+    }
+    pub(super) unsafe fn watch_button(&mut self){
+        if let Some((_,_,_,window,time))=self.pointer.held_button{
+            if !self.direct||!self.pointer.active||self.paused||window!=GetForegroundWindow() as usize||time.elapsed().as_secs()>=12{self.release_button();}
+        }
+    }
     pub(super) unsafe fn end_drag(&mut self) {
+        self.release_button();
         KillTimer(self.h, DRAG_TIMEOUT);
         if self.pointer.dragging {
             if !send_mouse(MOUSEEVENTF_LEFTUP, 0, 0) {
@@ -152,7 +167,8 @@ impl App {
             if GetAsyncKeyState(VK_LBUTTON as i32) >= 0
                 && SetTimer(self.h, DRAG_TIMEOUT, 12000, None) != 0
             {
-                self.pointer.dragging = send_mouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
+                let mut input:INPUT=zeroed();input.r#type=INPUT_MOUSE;input.Anonymous.mi.dwFlags=MOUSEEVENTF_LEFTDOWN;
+                self.pointer.dragging=SendInput(1,&input,size_of::<INPUT>() as i32)==1;
                 if self.pointer.dragging {
                     self.text(18, "拖动中 · 按确定松开，12 秒自动松开");
                 }
@@ -184,9 +200,10 @@ impl App {
             self.text(18, "请确认已直连，并先恢复映射、结束检测或学习");
             return;
         }
-        if self.pointer.active != on && !self.prefs.hide_osd {
+        if self.pointer.active != on && !self.prefs.quiet_mode && !self.prefs.hide_osd {
             view::osd::show(on);
         }
+        self.pointer.accel=self.prefs.accel;
         self.pointer.active = on;
         self.ctx = Default::default();
         self.refresh();
@@ -215,6 +232,23 @@ impl App {
         }
     }
     pub(super) unsafe fn pointer_key(&mut self, i: usize, down: bool) {
+        if self.prefs.mouse_hold && matches!(i,4|5|8|9|10){
+            if down{
+                self.release_button();
+                let (flag,up,data)=match i{
+                    4=>(MOUSEEVENTF_LEFTDOWN,MOUSEEVENTF_LEFTUP,0),
+                    8=>(MOUSEEVENTF_RIGHTDOWN,MOUSEEVENTF_RIGHTUP,0),
+                    5=>(MOUSEEVENTF_MIDDLEDOWN,MOUSEEVENTF_MIDDLEUP,0),
+                    _=>(MOUSEEVENTF_XDOWN,MOUSEEVENTF_XUP,if i==9{1}else{2})};
+                let mut input:INPUT=zeroed();input.r#type=INPUT_MOUSE;input.Anonymous.mi.dwFlags=flag;input.Anonymous.mi.mouseData=data;
+                let fg=GetForegroundWindow() as usize;
+                if SendInput(1,&input,size_of::<INPUT>() as i32)==1{
+                    self.pointer.held_button=Some((i,up,data,fg,Instant::now()));
+                    if SetTimer(self.h,69,80,None)==0{self.release_button();}
+                }
+            }else if self.pointer.held_button.is_some_and(|v|v.0==i){self.release_button();}
+            return
+        }
         if self.pointer.dragging && down && !matches!(i, 0..=3) {
             self.end_drag();
             self.stop_motion();
@@ -230,7 +264,7 @@ impl App {
         if !down {
             self.pointer_hold(Some(i));
             if self.pointer.motion.is_some_and(|(k, _)| k == i) {
-                self.stop_motion()
+                if self.pointer.held_button.is_none(){self.snap_once();}self.stop_motion()
             }
             return;
         }
@@ -276,6 +310,8 @@ fn movement() {
         active: true,
         dragging: false,
         speed: 0,
+        accel:0,
+        held_button:None,
         motion: Some((3, 100)),
         hold: None,
     };

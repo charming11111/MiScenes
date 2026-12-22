@@ -256,6 +256,8 @@ impl Canvas {
             let custom = if v.c.global[k][i]!=0{format!("全局 · {}",v.c.label(a))}else{v.c.label(a)};
             let text = match (i, a) {
                 _ if v.c.global[k][i]!=0=>&custom,
+                (2,0) if k==8 && !v.prefs.disable_desk=>"快捷面板",
+                (0,0) if k==6 && v.prefs.home_task=>"任务视图 (Win+Tab)",
                 (0,0) if k==6 && v.prefs.home_codex=>"唤起 Codex",
                 (0, _)
                     if k == 11 && v.direct && keys == [0; 3] =>

@@ -12,12 +12,12 @@ pub fn editing()->bool{EDITING.load(Ordering::Acquire)}
 #[derive(Clone,Debug,PartialEq,serde::Deserialize,serde::Serialize)]
 pub struct Flow{pub name:String,pub steps:Vec<Step>}
 #[derive(Clone,Debug,PartialEq,serde::Deserialize,serde::Serialize)]
-pub struct Step{kind:String,value:String,app:String,#[serde(default)] disabled:bool}
+pub struct Step{pub kind:String,pub value:String,pub app:String,#[serde(default)] disabled:bool}
 impl Flow{
     pub fn valid(&self)->bool{
         !self.name.trim().is_empty() && self.name.chars().count()<=20 && !self.name.chars().any(char::is_control)
         && (1..=32).contains(&self.steps.len()) && self.steps.iter().all(|s|
-        matches!(s.kind.as_str(),"app"|"file"|"folder"|"url"|"delay"|"keys"|"volume"|"wait"|"play")
+        matches!(s.kind.as_str(),"app"|"file"|"folder"|"url"|"delay"|"keys"|"volume"|"wait"|"play"|"mouse"|"ready"|"text"|"if"|"unless"|"focus"|"click"|"quicker")
         && s.value.len()<=8192&&s.app.len()<=4096&&!s.value.chars().chain(s.app.chars()).any(char::is_control))
     }
 }
@@ -64,7 +64,7 @@ fn log_focus(msg:&str){
     }
 }
 impl App{
-    unsafe fn operation_notice(&self,text:&str){
+    pub(super) unsafe fn operation_notice(&self,text:&str){
         if !self.prefs.hide_osd{view::osd::notice(text);}
     }
     pub(super) unsafe fn recall(&mut self,talk:bool){
@@ -107,7 +107,8 @@ impl App{
     }
     pub(super) fn mapped_keys(&self,k:usize)->[usize;3]{
         let mut keys=self.c.mapped(k);
-        if self.direct&&k==6&&self.prefs.home_codex&&keys[0]==0{keys[0]=HOME;}
+        if self.direct&&k==8&&keys[2]==0&&!self.prefs.disable_desk{keys[2]=desktop::OPEN;}
+        if self.direct&&k==6&&(self.prefs.home_task||self.prefs.home_codex)&&keys[0]==0{keys[0]=HOME;}
         if self.direct&&k==5&&(self.prefs.voice_codex||(self.home_session!=0&&self.home_session==self.ctx.window&&self.prefs.home_codex))&&self.c.global[5][2]==0{
             if matches!(self.ctx.exe.as_str(),"chatgpt.exe"|"codex.exe"){
                 keys[2]=28;
@@ -122,7 +123,7 @@ impl App{
         if self.c.auto&&self.blocked&&unsafe{GetForegroundWindow()}!=self.h{
             let mut fallback=if self.direct&&matches!(k,8..=10){smart::direct_fallback(k)}else{[0;3]};
             for j in 0..3{
-                if self.c.global[k][j]!=0||matches!(keys[j],HOME|WAKE|26){fallback[j]=keys[j];}
+                if self.c.global[k][j]!=0||matches!(keys[j],HOME|WAKE|26|desktop::OPEN){fallback[j]=keys[j];}
             }
             return fallback
         }
@@ -156,7 +157,7 @@ impl App{
     pub(super) unsafe fn flow_done(&mut self){
         let Some(Reply{run,edit,ok,msg})=QUEUE.lock().unwrap().pop() else{return};
         if edit.is_some(){EnableWindow(self.h,1);SetForegroundWindow(self.h);EDITING.store(false,Ordering::Release);}
-        if run{self.operation_notice(if ok{"操作已完成"}else{"操作失败，请检查映射"});}
+        if run&&!self.prefs.quiet_ops{self.operation_notice(if ok{"操作已完成"}else{"操作失败，请检查映射"});}
         if !ok{self.text(18,if msg.is_empty(){"操作未完成，请检查目标窗口或稍后再试"}else{&msg});return}
         if let Some((i,k,j,global))=edit{
             if msg.is_empty(){return}

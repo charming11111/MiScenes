@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 mod battery;
+mod desktop;
+mod share;
 mod flows;
 mod updates;
 mod history;
@@ -213,18 +215,75 @@ unsafe fn send_keys(keys: &[u16], fg: HWND) -> bool {
     }
     sent == 2 * n
 }
+fn profile_mode(list:&str,exe:&str)->Option<String>{
+    let native=matches!(exe,"codex.exe"|"chatgpt.exe");
+    let mut fields=list.lines().find(|s|s.split('\t').next().is_some_and(|v|v.eq_ignore_ascii_case(exe)))?.split('\t');
+    fields.next();
+    match fields.next(){
+        None=>Some(if native {"native"}else{"bridge"}.into()),
+        Some(m @ ("keys"|"native"|"bridge"))=>Some(m.into()),
+        _=>None,
+    }
+}
+#[test]
+fn old_and_new_voice_profiles(){
+    let p="Codex.exe\nweixin.exe\ndoubao.exe\tkeys\t微信输入法\t165\tauto\n";
+    assert_eq!(profile_mode(p,"codex.exe").as_deref(),Some("native"));
+    assert_eq!(profile_mode(p,"weixin.exe").as_deref(),Some("bridge"));
+    assert_eq!(profile_mode(p,"doubao.exe").as_deref(),Some("keys"));
+    assert_eq!(profile_mode(p,"other.exe"),None);
+    assert_eq!(profile_mode("codex.exe\tinvalid","codex.exe"),None);
+}
+fn task_action(idx:usize)->Option<usize>{
+    match idx {0..=3=>Some(idx+2),4=>Some(22),6|7=>Some(10),_=>None}
+}
+unsafe fn in_task_view(hwnd:HWND)->bool{
+    let mut buf=[0u16;96];
+    let n=GetClassNameW(hwnd,buf.as_mut_ptr(),96).max(0) as usize;
+    let class=String::from_utf16_lossy(&buf[..n]);
+    if class=="MultitaskingViewFrame" {return true}
+    if class!="XamlExplorerHostIslandWindow"{return false}
+    let n=GetWindowTextW(hwnd,buf.as_mut_ptr(),96).max(0) as usize;
+    matches!(String::from_utf16_lossy(&buf[..n]).as_str(),"任务视图"|"工作檢視"|"Task View"|"Task view")
+}
+#[test]
+fn task_controls(){
+    assert_eq!([0,1,2,3,4,6,7].map(|i|VK[task_action(i).unwrap()]),[38,40,37,39,13,27,27]);
+    assert_eq!(task_action(5),None);
+}
+#[test]
+#[ignore = "Opens Windows Task View on an interactive desktop"]
+fn task_view_live(){
+    unsafe {
+        assert!(!in_task_view(GetForegroundWindow()));
+        assert!(send(flows::HOME));
+        std::thread::sleep(std::time::Duration::from_millis(650));
+        let target=GetForegroundWindow();
+        assert!(in_task_view(target));
+        for i in [3,2,7] {
+            assert_eq!(target,GetForegroundWindow());
+            assert!(send(task_action(i).unwrap()));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(!in_task_view(GetForegroundWindow()));
+    }
+}
 unsafe fn send(action: usize) -> bool {
-    if action == 24 {
+    if action == 24 || action == flows::HOME {
+        let (modifier,key)=if action==24 {(VK_MENU,VK_RETURN)}else{(VK_LWIN,VK_TAB)};
         let mut chord: [INPUT; 4] = zeroed();
-        for (i, vk) in [VK_MENU, VK_RETURN, VK_RETURN, VK_MENU]
+        for (i, vk) in [modifier,key,key,modifier]
             .into_iter()
             .enumerate()
         {
             chord[i].r#type = INPUT_KEYBOARD;
             chord[i].Anonymous.ki.wVk = vk;
-            chord[i].Anonymous.ki.dwFlags = if i >= 2 { KEYEVENTF_KEYUP } else { 0 };
+            chord[i].Anonymous.ki.dwFlags = if i >= 2 { KEYEVENTF_KEYUP } else { 0 }
+                | if vk==VK_LWIN {KEYEVENTF_EXTENDEDKEY} else {0};
         }
-        if GetAsyncKeyState(VK_MENU as i32) < 0 {
+        if GetAsyncKeyState(modifier as i32) < 0 || (action==flows::HOME &&
+            [VK_CONTROL,VK_SHIFT,VK_MENU,VK_RWIN,VK_TAB].iter().any(|&v|GetAsyncKeyState(v as i32)<0)) {
             return false;
         }
         let sent = SendInput(4, chord.as_ptr(), size_of::<INPUT>() as i32);
@@ -306,6 +365,7 @@ struct App {
     learn: Option<Instant>,
     dev: Vec<usize>,
     direct: bool,
+    desk: Option<desktop::Desk>,
     pointer: pointer::Pointer,
     wheel: wheel::Wheel,
     overview: bool,
@@ -1018,19 +1078,28 @@ impl App {
             )
         }
     }
-    fn remote_allowed(&self) -> bool {
-        if self.prefs.computer_mic || !self.direct {
-            return false;
+    fn voice_mode(&self) -> Option<String> {
+        if self.prefs.computer_mic || !self.direct {return None;}
+        let exe=self.ctx.exe.as_str();
+        if exe=="mivoice.exe" {
+            let mut buf=[0u16;96];
+            let n=unsafe{GetWindowTextW(self.ctx.window as HWND,buf.as_mut_ptr(),96)}.max(0) as usize;
+            return (String::from_utf16_lossy(&buf[..n])=="MiScenes · 5 秒收音测试").then(||"sample".into())
         }
-        let exe = self.ctx.exe.as_str();
-        match fs::read_to_string(self.path.with_file_name("mic-apps.txt")) {
-            Ok(list) => list
-                .lines()
-                .any(|n| !n.is_empty() && n.eq_ignore_ascii_case(exe)),
-            Err(e) => {
-                e.kind() == std::io::ErrorKind::NotFound
-                    && matches!(exe, "codex.exe" | "chatgpt.exe")
-            }
+        let path=self.path.with_file_name("mic-apps.txt");
+        match fs::read_to_string(path) {
+            Ok(list)=>profile_mode(&list,exe),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>profile_mode("codex.exe\nchatgpt.exe",exe),
+            _=>None,
+        }
+    }
+    fn remote_allowed(&self)->bool{self.voice_mode().is_some()}
+    fn use_stream(&self)->bool{
+        match self.voice_mode().as_deref(){
+            Some("sample")=>true,
+            Some("native")=>!matches!(self.ctx.exe.as_str(),"codex.exe"|"chatgpt.exe"),
+            Some("bridge"|"keys")=>true,
+            _=>false,
         }
     }
     unsafe fn act(&mut self, a: usize, idx: usize) {
@@ -1051,6 +1120,11 @@ impl App {
                 );
             }
             return;
+        }
+        if a==desktop::OPEN {self.launch_desk(fg);return}
+        if a==flows::HOME && self.prefs.home_task {
+            if !send(a){self.operation_notice("无法打开任务视图");}
+            return
         }
         if a==flows::HOME||a==flows::WAKE{
             if a==flows::HOME||self.pressed.contains(&self.c.codes[5]){self.recall(a==flows::WAKE);}
@@ -1233,6 +1307,7 @@ impl App {
                     .confirm
                     .is_some_and(|(win, t)| win == fg as usize && t.elapsed().as_secs() < 60)
             {
+                self.operation_notice("请先听写 · 发送限当前对话 60 秒内");
                 self.text(18, "请先按住话筒听写");
                 return;
             }
@@ -1421,6 +1496,7 @@ impl App {
             self.pressed.remove(&code);
         }
         if flows::editing(){return}
+        if self.desk.is_some(){self.desk_key(code,down);return}
         if down {
             self.raw_count += 1;
         }
@@ -1544,12 +1620,18 @@ impl App {
         if self.guard.is_some() && GetForegroundWindow() != self.h {
             return;
         }
-        if idx == 5 && !self.prefs.voice_codex && self.c.global[5]==[0;3]
+        if self.direct && self.guard.is_none() && in_task_view(current as HWND) {
+            self.g=Default::default();
+            if down && GetForegroundWindow() as usize==current {
+                if let Some(action)=task_action(idx){send(action);}
+            }
+            return;
+        }
+        if idx == 5 && (self.ctx.exe=="mivoice.exe" || self.c.global[5]==[0;3])
             && self.guard.is_none()
             && self.ctx.window == current
             && current != self.h as usize
-            && !matches!(self.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
-            && self.remote_allowed()
+            && self.use_stream()
         {
             if down && !self.author_busy {
                 self.stream_pending = Some((Instant::now(), current));
@@ -1611,11 +1693,12 @@ impl App {
             } else if t.elapsed().as_millis() >= 220 {
                 self.stream_pending = None;
                 use std::os::windows::process::CommandExt;
-                if self.remote_allowed() {
+                if self.use_stream() {
                     if let Ok(mut child) =
                         std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
                             .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })
                             .arg(target.to_string())
+                            .env("MI_LAUNCH_MS",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string())
                             .arg("--stream")
                             .stdin(std::process::Stdio::piped())
                             .creation_flags(0x08000000)
@@ -2087,6 +2170,7 @@ fn main() {
             learn: None,
             dev: if use_q { vec![] } else { devices() },
             direct: false,
+            desk:None,
             pointer: Default::default(),
             wheel: Default::default(),
             overview: false,
@@ -2304,6 +2388,21 @@ fn main() {
                                 app.confirm = None;
                             }
                         }
+                        let problem=match msg.wParam {
+                            102|122=>"前台窗口已变化 · 操作已取消",
+                            111=>"音频不可用 · 请查看语音中心",
+                            112=>"未收到完整音频 · 请重新按住话筒",
+                            113=>"默认输入恢复异常 · 请检查声音设置",
+                            115=>"听写方式不可用 · 请检查语音中心",
+                            116=>"请先聚焦可编辑文本框，并松开快捷键",
+                            117=>"请在应用中确认听写已停止",
+                            118=>"输入程序已变化 · 请检查语音中心",
+                            124=>"无法确认原对话 · 未发送",
+                            128=>"未找到可用发送按钮 · 请检查草稿",
+                            121..=130=>"未能确认发送 · 请检查草稿",
+                            _=>"",
+                        };
+                        if !problem.is_empty()&&!app.prefs.quiet_voice{app.operation_notice(problem);}
                         if queued && matches!(msg.wParam, 100 | 110) && app.confirm.is_some() {
                             app.act(29, 5);
                         }
@@ -2331,7 +2430,8 @@ fn main() {
                                 111 => "遥控器音频不可用 · 检查 VB-CABLE 和解码器",
                                 112 => "未收到遥控器音频 · 请重新按住话筒",
                                 113 => "请检查系统默认麦克风是否恢复",
-                                114 => "已结束遥控器收音，已恢复原输入",
+                                114 => "遥控器收音已结束",
+                                115..=118 => problem,
                                 109 => "已结束听写",
                                 107 => "请检查 Codex 是否仍在听写",
                                 102 => "请保持 Codex 在前台",
@@ -2352,6 +2452,9 @@ fn main() {
                             app.reconnecting = !app.direct;
                             app.battery_update();
                             if !app.direct {
+                                app.confirm=None;
+                                app.stream_pending=None;
+                                app.pending_send=false;
                                 app.restore_cursor();
                             }
                             if !app.direct && app.pointer.active {
@@ -2401,6 +2504,8 @@ fn main() {
                     WM_TIMER if msg.wParam == wheel::RESTORE => app.restore_cursor(),
                     WM_TIMER if msg.wParam == pointer::DRAG_TIMEOUT => app.end_drag(),
                     WM_TIMER if msg.wParam == pointer::HOLD => app.pointer_hold(None),
+                    WM_TIMER if msg.wParam==69=>app.watch_button(),
+                    WM_TIMER if msg.wParam==desktop::WATCH=>app.desk_watch(),
                     WM_TIMER if msg.wParam == pointer::TIMER => app.move_tick(),
                     flows::DONE=>{app.flow_done();view::update(&app);}
                     WM_TIMER if msg.wParam==64=>app.recall_tick(),

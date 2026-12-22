@@ -21,8 +21,8 @@ public class FlowData {
     public List<FlowStep> steps=new List<FlowStep>();
 }
 internal partial class FlowWindow:Form {
-    static readonly string[] Types={"app","file","folder","url","keys","delay","wait","volume","play"};
-    static readonly string[] Labels={"启动 / 切换应用","打开文件","打开文件夹","打开网址","录制快捷键","等待时间","等待应用窗口","设置音量","播放 / 暂停"};
+    static readonly string[] Types={"app","file","folder","url","keys","delay","wait","volume","play","text","click","focus","ready","if","unless","mouse","quicker"};
+    static readonly string[] Labels={"启动 / 切换应用","打开文件","打开文件夹","打开网址","录制快捷键","等待时间","等待应用窗口","设置音量","播放 / 暂停","输入预设文字","点击控件","聚焦输入框","等待控件","存在则执行下一步","不存在则执行下一步","鼠标侧键 / 滚轮","Quicker 动作"};
     public static string Label(string k){int i=Array.IndexOf(Types,k);return i<0?"未知":Labels[i];}
     static readonly JavaScriptSerializer Json=new JavaScriptSerializer();
     [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
@@ -37,6 +37,7 @@ internal partial class FlowWindow:Form {
     struct Input {
         [FieldOffset(0)] public uint type;
         [FieldOffset(8)] public ushort key;
+        [FieldOffset(10)] public ushort scan;
         [FieldOffset(12)] public uint flags;
     }
     [DllImport("user32.dll")]static extern bool AttachThreadInput(int from,int to,bool join);
@@ -135,6 +136,10 @@ internal partial class FlowWindow:Form {
             case "url":Check(Uri.TryCreate(s.value,UriKind.Absolute,out u)&&(u.Scheme=="https"||u.Scheme=="http")&&!s.value.Contains("\""),"请填写 http 或 https 网址");break;
             case "delay":case "volume":Check(Int32.TryParse(s.value,out n)&&n>=0&&n<=(s.kind=="delay"?30000:100),"等待 0–30000 毫秒，音量 0–100");break;
             case "keys":Parse(s.value);break;
+            case "text":Check(s.value.Length>0,"请填写文字");break;
+            case "if":case "unless":case "ready":case "focus":case "click":Check(s.value.Length>0&&s.value!="#"&&s.value!="=","请拾取目标");break;
+            case "mouse":Check(new[]{"X1","X2","上滚","下滚"}.Contains(s.value),"请输入 X1、X2、上滚 或 下滚");break;
+            case "quicker":Check(System.Text.RegularExpressions.Regex.IsMatch(s.value,@"^quicker:runaction:[\w%._~?=&+-]+$"),"仅支持 quicker:runaction: 动作链接");break;
         }
     }
     const string PreviousApp="@previous";
@@ -155,6 +160,8 @@ internal partial class FlowWindow:Form {
                     s.app=previous;
                 }
                 ValidateStep(s);
+                if(s.kind=="if"||s.kind=="unless")Check(i+1<f.steps.Count&&!f.steps[i+1].disabled&&new[]{"text","click","focus","ready","keys","mouse","play","volume","delay"}.Contains(f.steps[i+1].kind),"条件后须紧跟一个启用的窗口或媒体操作");
+                if(s.kind=="quicker")bound=false;
                 if(s.kind=="app"||s.kind=="wait"){
                     Check(AppCatalog.Package(s.value)||File.Exists(s.value),"找不到应用，请检查路径");
                     previous=s.value;bound=true;
@@ -163,7 +170,7 @@ internal partial class FlowWindow:Form {
                     if(s.kind=="folder")Check(Directory.Exists(s.value),"文件夹不存在");
                     if(s.app!="")Check(File.Exists(s.app),"指定的应用不存在");
                     previous=s.app;bound=s.app!="";
-                }else if(s.kind=="keys")Check(bound,"请先指定打开程序或添加等待应用窗口，避免按键发错窗口");
+                }else if(Targeted(s.kind))Check(bound,"请先指定打开程序或添加等待应用窗口，避免按键发错窗口");
             }catch(Exception ex){throw new Exception("第 "+(i+1)+" 步 · "+ex.Message);}
         }
         return steps;
@@ -172,9 +179,10 @@ internal partial class FlowWindow:Form {
     static void Run(FlowData f,IntPtr target,Action<int> progress=null,Func<bool> stop=null){
         cancelled=stop;
         var plan=Plan(f);
-        int index=0;
+        int index=0;bool skip=false;
         foreach(var s in plan){
             index++;
+            if(skip){skip=false;continue;}
             if(s.disabled)continue;
             if(progress!=null)progress(index-1);
             try{
@@ -192,6 +200,12 @@ internal partial class FlowWindow:Form {
                             Launch(s.value,"");target=IntPtr.Zero;
                         }
                         break;
+                    case "text":InsertText(target,s.value.Replace("\\n","\n"));break;
+                    case "mouse":Mouse(s.value,target);break;
+                    case "quicker":
+                        using(var key=Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"quicker\shell\open\command"))Check(key!=null,"未安装 Quicker");
+                        Process.Start(new ProcessStartInfo(s.value){UseShellExecute=true});target=IntPtr.Zero;break;
+                    case "ready":case "click":case "focus":case "if":case "unless":skip=!ElementAction(s,target);break;
                     case "keys":Press(Parse(s.value),target);break;
                     case "play":Press(Keys.MediaPlayPause,GetForegroundWindow());break;
                     case "delay":Pause(Int32.Parse(s.value));break;
@@ -210,6 +224,15 @@ internal partial class FlowWindow:Form {
             using(var mutex=new Mutex(false,@"Local\MiScenes.FlowEditor.02")){
                 if(!mutex.WaitOne(0))return 4;
                 string data=new StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8).ReadToEnd();
+                if(args[0]=="--flow-paths"){
+                    var entries=AppCatalog.Load();
+                    var map=new Dictionary<string,string>();
+                    foreach(string old in Json.Deserialize<string[]>(data)){
+                        var paths=entries.Where(x=>!AppCatalog.Package(x.Path)&&File.Exists(x.Path)&&String.Equals(Path.GetFileName(x.Path),Path.GetFileName(old),StringComparison.OrdinalIgnoreCase)).Select(x=>x.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                        if(paths.Length==1)map[old]=paths[0];
+                    }
+                    Console.Write(Json.Serialize(map));return 0;
+                }
                 var f=data==""?new FlowData():Json.Deserialize<FlowData>(data);
                 if(args[0]=="--flow-run"){Run(f,new IntPtr(long.Parse(args[1])));return 0;}
                 if(args[0]=="--flow-check"){ValidateFlow(f);return 0;}

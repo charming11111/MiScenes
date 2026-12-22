@@ -21,6 +21,16 @@ pub struct Prefs {
     pub computer_mic: bool,
     pub silent_mic: bool,
     pub home_codex:bool,
+    pub home_task:bool,
+    pub disable_desk:bool,
+    pub snap:bool,
+    pub mouse_hold:bool,
+    pub accel:usize,
+    pub tiles:[usize;3],
+    pub tile_names:[String;3],
+    pub quiet_ops:bool,
+    pub quiet_mode:bool,
+    pub quiet_voice:bool,
     pub voice_codex:bool,
     pub disable_updates: bool,
 }
@@ -135,12 +145,15 @@ impl App {
         if id == 308 || id == 310 {
             use std::os::windows::process::CommandExt;
             if std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
+                .env("MI_DIRECT", if self.direct {"1"}else{"0"})
+                .env("MI_MIC_OFF",if self.prefs.computer_mic {"1"}else{"0"})
+                .env("MI_KEYS",if self.raw_count>0 {"1"}else{"0"})
                 .arg(if id==310 {"--volume"}else{"--apps"})
                 .creation_flags(0x08000000)
                 .spawn()
                 .is_err()
             {
-                alert(self.h, "未能打开适用应用，请检查 MiVoice.exe。");
+                alert(self.h, "未能打开语音中心，请检查 MiVoice.exe。");
             }
             return;
         }
@@ -162,6 +175,7 @@ impl App {
             view::update(self);
             return;
         }
+        if id==322 {self.toolbox();return;}
         if (300..=303).contains(&id) {
             self.manage(id);
             return;
@@ -174,7 +188,13 @@ impl App {
             96..=98 => next.theme = id - 96,
             99 => next.allow_edit = !next.allow_edit,
             304 => next.quiet_battery = !next.quiet_battery,
-            320=>next.home_codex=!next.home_codex,
+            320=>{
+                (next.home_task,next.home_codex)=match (next.home_task,next.home_codex){
+                    (true,_) => (false,true),
+                    (false,true) => (false,false),
+                    _ => (true,false),
+                };
+            },
             321=>next.voice_codex=!next.voice_codex,
             311 => next.disable_updates = !next.disable_updates,
             307 => next.computer_mic = !next.computer_mic,
@@ -243,7 +263,7 @@ pub fn read_scenes(p: &std::path::Path) -> io::Result<Config> {
     }
     Ok(c)
 }
-unsafe fn choose(h: HWND, save: bool) -> Option<PathBuf> {
+pub(super) unsafe fn choose(h: HWND, save: bool) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let mut file = [0u16; 4096];
     if save {

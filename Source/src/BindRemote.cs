@@ -22,13 +22,34 @@ class BindRemote {
     static bool Match(Node n) {
         return n.present && Regex.IsMatch(n.instanceId??"", @"^BTHLEDEVICE\\\{00001812-0000-1000-8000-00805F9B34FB\}_DEV_VID&012717_PID&32B8_REV&0004_[0-9A-F]{12}\\[A-F0-9&]+$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     }
+    static string selected;
+    static Node Select(Node[] nodes){
+        if(nodes.Length==0)throw new Exception("没有在线的匹配设备。请唤醒 2717:32B8 Rev 0004。");
+        if(selected!=null)return nodes.Single(x=>String.Equals(x.instanceId,selected,StringComparison.OrdinalIgnoreCase));
+        if(nodes.Length==1){selected=nodes[0].instanceId;return nodes[0];}
+        if(check){
+            var path=Path.Combine(root,"App","remote.json");
+            string id=json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(File.ReadAllText(path))["InstanceId"];
+            return nodes.Single(x=>String.Equals(x.instanceId,id,StringComparison.OrdinalIgnoreCase));
+        }
+        using(var box=new Form{Text="MiScenes · 选择已验证型号",Width=485,Height=255,StartPosition=FormStartPosition.CenterScreen}){
+            var list=new ListBox{Left=16,Top=16,Width=435,Height=140};
+            foreach(var n in nodes){
+                var mac=Regex.Match(n.instanceId,@"_([A-Fa-f0-9]{12})\\").Groups[1].Value;
+                list.Items.Add("小米 D79C100127AC5    "+mac+"    "+(n.bound?"已绑定":"未绑定"));
+            }
+            var ok=new Button{Text="选择设备",Left=330,Top=164,Width=120,Height=34,DialogResult=DialogResult.OK};
+            box.Controls.AddRange(new Control[]{list,ok});
+            if(box.ShowDialog()!=DialogResult.OK||list.SelectedIndex<0)throw new Exception("未选择设备，未做更改。");
+            selected=nodes[list.SelectedIndex].instanceId;return nodes[list.SelectedIndex];
+        }
+    }
     static Node Find(){
         string file=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json");
         try{
             if(Run("--list",file)!=0)throw new Exception("驱动枚举失败，请检查 Drivers 文件夹。");
             var list=json.Deserialize<Listing>(File.ReadAllText(file,Encoding.UTF8)).devices.Where(Match).ToArray();
-            if(list.Length!=1)throw new Exception("检测到 "+list.Length+" 只匹配的遥控器。请在 Windows 蓝牙中配对，仅保留一只 2717:32B8 Rev 0004 在线，按方向键唤醒后再试。");
-            return list[0];
+            return Select(list);
         }finally{if(File.Exists(file))File.Delete(file);}
     }
     static void Say(string s){if(!check)MessageBox.Show(s,"MiScenes · 设备绑定");}
@@ -37,7 +58,10 @@ class BindRemote {
         try{
             string path=Path.Combine(root,"App","remote.json");
             var d=Find();
-            if(check)return d.bound?0:2;
+            if(check){
+                if(!d.bound||!File.Exists(path))return 2;
+                return String.Equals(d.instanceId,json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(File.ReadAllText(path))["InstanceId"],StringComparison.OrdinalIgnoreCase)?0:2;
+            }
             if(Process.GetProcessesByName("MiScenes").Length>0)throw new Exception("请先右键托盘图标，退出 MiScenes。");
             if(!File.Exists(Path.Combine(root,"App","MiScenes.exe")))throw new Exception("请完整解压安装包。");
             if(MessageBox.Show("找到小米遥控器\n"+d.instanceId+"\n\n"+(d.bound?"驱动已就绪。仅更新本机绑定？":"仅为这只设备安装 Quarbor 并保存绑定？安装器可能同时创建配套输出设备。"),"确认设备",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return 3;

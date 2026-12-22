@@ -62,17 +62,39 @@ fn frame(f: &mut File) -> R<Vec<u8>> {
     f.read_exact(&mut b)?;
     Ok(b)
 }
+struct DeviceProfile{
+    name:&'static str,
+    prefix:Option<&'static str>,
+    keys:Option<&'static [u16;12]>,
+    voice:bool,
+}
+const DEVICES:&[DeviceProfile]=&[
+    DeviceProfile{name:"D79C100127AC5",prefix:Some(r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&012717_PID&32B8_REV&0004_"),keys:Some(&CODES),voice:true},
+    DeviceProfile{name:"Xiaomi 2 Pro",prefix:None,keys:None,voice:false},
+    DeviceProfile{name:"Chromecast",prefix:None,keys:None,voice:false},
+];
+fn profile(id:&str)->Option<&'static DeviceProfile>{
+    DEVICES.iter().find(|d|d.prefix.is_some_and(|p|id.strip_prefix(p).is_some_and(|s|{
+        let Some((address,instance))=s.split_once('\\') else{return false};
+        address.len()==12&&address.bytes().all(|b|b.is_ascii_hexdigit())&&!instance.is_empty()&&instance.bytes().all(|b|b.is_ascii_hexdigit()||b==b'&')
+    })))
+}
+#[test]
+fn only_verified_remote(){
+    let id=format!("{}0123456789AB\\1&2",DEVICES[0].prefix.unwrap());
+    assert!(profile(&id).is_some());
+    assert!(profile(&id.replace("REV&0004","REV&0005")).is_none());
+    assert!(profile(&id.replace("89AB","89ZZ")).is_none());
+    assert!(profile("Chromecast").is_none());
+}
 pub fn connect(path: &std::path::Path) -> R<File> {
     let info: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let id = info["InstanceId"]
         .as_str()
         .ok_or_else(bad)?
         .to_ascii_uppercase();
-    if !id.starts_with(
-        r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&012717_PID&32B8_REV&0004_",
-    ) {
-        return Err(bad());
-    }
+    let d=profile(&id).ok_or_else(bad)?;
+    if d.name!="D79C100127AC5"||!d.voice||d.keys!=Some(&CODES){return Err(bad())}
     let hash = id
         .encode_utf16()
         .flat_map(u16::to_le_bytes)

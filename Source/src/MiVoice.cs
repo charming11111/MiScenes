@@ -470,12 +470,19 @@ class MiVoice {
         var row=ActiveConversation(root);
         return ChatKey(row);
     }
+    static bool TitleControl(string classes){
+        var tokens=" "+(classes??"")+" ";
+        return tokens.Contains(" conversation-header-control ") &&
+            (tokens.Contains(" text-conversation-title ") || tokens.Contains(" px-conversation-title-inline "));
+    }
     static A ActiveConversation(A root){
         if(Collapsed(root)){
+            // A message action can overlap the title region. Never infer chat identity from it.
             var b=root.Current.BoundingRectangle;A header=null;
             foreach(A btn in root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button))){
+                if(!TitleControl(btn.Current.ClassName)||btn.Current.IsOffscreen)continue;
                 var r=btn.Current.BoundingRectangle;
-                if(r.IsEmpty||r.Left<b.Left||r.Left>b.Left+220||r.Top<b.Top+32||r.Top>b.Top+115||r.Width<55||btn.Current.IsOffscreen)continue;
+                if(r.IsEmpty||!b.IntersectsWith(r)||r.Top<b.Top||r.Top>b.Top+180||String.IsNullOrWhiteSpace(btn.Current.Name))continue;
                 if(header!=null)return null;
                 header=btn;
             }
@@ -543,10 +550,25 @@ class MiVoice {
     static ManualResetEvent released=new ManualResetEvent(false);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     static int Main(string[] args){
+        if(args.Length>1&&args[0].StartsWith("--desk")){
+            SetProcessDPIAware();int code=0;
+            var desk=new Thread(()=>{code=FlowWindow.DeskMain(args);});
+            desk.SetApartmentState(ApartmentState.STA);desk.Start();desk.Join();return code;
+        }
         if(args.Length>0&&args[0].StartsWith("--flow-")){
             SetProcessDPIAware();int flowRc=2;
             var editor=new Thread(()=>{flowRc=FlowWindow.MainFlow(args);});
             editor.SetApartmentState(ApartmentState.STA);editor.Start();editor.Join();return flowRc;
+        }
+        if(args.Length==1&&args[0]=="--test-channel")return AudioBridge.SignalTest(AudioBridge.Pair())?0:1;
+        if(args.Length==1&&args[0]=="--health"){Console.WriteLine(VoiceHealth.Report());return 0;}
+        if(args.Length==1&&args[0]=="--test-routes"){
+            var r=VoiceRoute.Parse("codex.exe");
+            var k=VoiceRoute.Parse("notepad.exe\tkeys\t自定义快捷键\t17+16+75\tfixed");
+            return r.Mode=="native"&&VoiceRoute.Parse("weixin.exe").Mode=="bridge"&&
+                k.Fixed&&VoiceRoute.Parse(k.Line()).KeysText==k.KeysText&&VoiceRoute.Chord(k.KeysText).Length==3&&
+                VoiceRoute.Chord("18+115")==null&&VoiceRoute.Chord("13")==null&&VoiceRoute.Chord("165")!=null&&
+                VoiceRoute.Chord("17+17+72")==null&&!VoiceRoute.Native("weixin.exe")?0:1;
         }
         if(args.Length==1&&(args[0]=="--apps"||args[0]=="--volume")){
             SetProcessDPIAware();
@@ -595,7 +617,7 @@ class MiVoice {
         if(args.Length==1&&args[0]=="--recover"){int rc=CaptureLease.Guard(0);AudioBridge.CheckCable();return rc;}
         if(args.Length==1&&(args[0]=="--bridge-test"||args[0]=="--guard-test"))
             using(var test=new AudioBridge(released))return test.Test(args[0]=="--guard-test");
-        if(args.Length==1&&args[0]=="--test")return Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)?0:1;
+        if(args.Length==1&&args[0]=="--test")return TitleControl("conversation-header-control text-conversation-title")&&!TitleControl("conversation-header-control")&&!TitleControl("absolute inset-0 cursor-interaction")&&Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)?0:1;
         try{
             if(args.Length==1&&args[0]=="--test-playback"){
                 var q=new QuietPlayback();int old=q.Muted();float level=q.Level();
@@ -616,15 +638,17 @@ class MiVoice {
             if(args.Length==2&&args[1]=="--stream"){
                 int pid;GetWindowThreadProcessId(h,out pid);
                 string name=Process.GetProcessById(pid).ProcessName+".exe";
-                if(GetForegroundWindow()!=h||!MicApps.Allows(name))return 2;
-                using(var stream=new AudioBridge(released)){
-                    int r=stream.Open();if(r!=0)return r;
-                    if(GetForegroundWindow()!=h)return 2;
-                    stream.StartCue();
-                    var timer=Stopwatch.StartNew();
-                    while(!released.WaitOne(35))if(GetForegroundWindow()!=h||timer.ElapsedMilliseconds>60000)return 9;
-                    return stream.Drain()?14:12;
+                if(GetForegroundWindow()!=h)return 2;
+                if(name.Equals("MiVoice.exe",StringComparison.OrdinalIgnoreCase)){
+                    using(var center=Process.GetProcessById(pid)){
+                        if(center.MainWindowTitle!=VoiceHealth.TestTitle||center.MainWindowHandle!=h||
+                            !String.Equals(center.MainModule.FileName,Process.GetCurrentProcess().MainModule.FileName,StringComparison.OrdinalIgnoreCase))return 2;
+                    }
+                    return VoiceHealth.Sample(h);
                 }
+                var profile=MicApps.Get(name);
+                if(profile==null||VoiceRoute.Codex(profile.Exe)&&profile.Mode=="native")return 2;
+                return profile.Stream(h,released);
             }
             int owner;GetWindowThreadProcessId(h,out owner);
             var exe=Process.GetProcessById(owner).ProcessName.ToLowerInvariant();
@@ -646,6 +670,7 @@ class MiVoice {
                 }
                 return 2;
             }
+            if(args[1]=="--probe-context"){var a=Conversation(root);Thread.Sleep(100);var b=Conversation(root);Console.WriteLine("known={0} stable={1}",a.Length>0,a==b);return a.Length>0&&a==b?0:4;}
             if(args[1]=="--probe"){Console.WriteLine("context={0} collapsed={1}",Conversation(root).Length>0,Collapsed(root));A send;var mic=Find(root,false,out send);Console.WriteLine("found={0} popup={1} editor={2}",mic!=null,popup,Editor(root,mic)!=null);return 0;}
             if(args[1]=="--confirm"||args[1]=="--panel"){popup=args[1]=="--panel";
             var timer=Stopwatch.StartNew();
@@ -666,11 +691,12 @@ class MiVoice {
             if(remote){
                 if(GetForegroundWindow()!=h)return 2;
                 var uiRoot=System.Threading.Tasks.Task.Factory.StartNew(()=>A.FromHandle(h));
-                int result=bridge.Open();
+                int result=bridge.Open(true,MicApps.Get(exe+".exe").Fixed);
                 playBuffered=true;
                 if(result!=0)return result;
                 root=uiRoot.Result;
                 if(root.Current.ProcessId!=owner)return 2;
+                bridge.BeforeDictation();
             }else{
             var t=new Thread(()=>{try{keyup=Console.OpenStandardInput().ReadByte()==1;}finally{released.Set();}});
             t.IsBackground=true;t.Start();

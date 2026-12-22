@@ -1,4 +1,4 @@
-# MiScenes · 0.2 Beta 1
+# MiScenes · 0.7 Beta 1
 
 [历史版本 / All releases](https://github.com/charming11111/MiScenes/releases)
 
@@ -17,10 +17,10 @@ Voice cues play through the default speakers. Keep CABLE Input and CABLE Output 
 
 | 版本 | 适合谁 |
 | --- | --- |
-| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.2-beta.1/MiScenes-Setup-0.2-beta.1-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
-| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.2-beta.1/MiScenes-Single-0.2-beta.1-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
+| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.7-beta.1/MiScenes-Setup-0.7-beta.1-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
+| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.7-beta.1/MiScenes-Single-0.7-beta.1-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
 
-只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.2-beta.1)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
+只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.7-beta.1)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
 
 ![MiScenes 深色界面，添加场景菜单](docs/add-menu.png)
 
@@ -49,7 +49,7 @@ MiScenes maps the 12 buttons of a compatible Xiaomi Bluetooth voice remote to Wi
 
 **Compatibility first.** Only the unit identified at the top has been tested. In Device Manager, open the Bluetooth HID device, choose Properties → Details → Device instance path, and compare the VID, PID and revision. A matching name or case does not guarantee compatibility. Other firmware versions and ARM64 are untested.
 
-1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.2-beta.1/MiScenes-Setup-0.2-beta.1-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.2-beta.1/MiScenes-Single-0.2-beta.1-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
+1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.7-beta.1/MiScenes-Setup-0.7-beta.1-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.7-beta.1/MiScenes-Single-0.7-beta.1-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
 2. Pair in Windows Bluetooth settings, wake the remote and confirm the matching device in MiScenes. Allow the original Quarbor installer to bind only that remote. Driver installation may require administrator approval.
 3. For push-to-talk, install [VB-CABLE](https://vb-audio.com/Cable/) separately. Button mapping works without it. The included mSBC decoder needs no FFmpeg. Hold the microphone button in Codex, release to stop, then check the transcript before tapping to send.
 4. Select a remote button, choose single, double or long press, then click 录制映射. Record one keyboard shortcut, mouse button or scroll direction in the capture area. Preview before saving. Use 启动应用 to pick an installed or running app or type an EXE path. Choose 组合操作 to chain actions, reuse the previous desktop app, reorder or disable steps, and test individual steps or the entire sequence. Global bindings override the same gesture across scenes. Tests perform real actions. Only import trusted configurations.
@@ -75,3 +75,14 @@ Independent project by [charming11111](https://github.com/charming11111). Not af
 在「设置 → 关于」查看开发者 charming清风（[@charming11111](https://github.com/charming11111)）、项目、许可及反馈入口。自动检查默认开启，每 24 小时最多一次，读取 GitHub 公开发布列表（含测试版）。可关闭或手动检查。发现新版本只提醒，不自动下载或安装。请求不附带场景、设备绑定或语音数据。
 
 Settings → About shows the developer, project, license and feedback links. Automatic checks query the public GitHub releases list, including pre-releases, at most once every 24 hours by default. You can disable them or check manually. Updates are notification-only. No device bindings, profiles or recordings are sent.
+
+## 0.7 Beta 1 使用要点
+
+- 遥控器直连时，如果菜单键长按未分配，长按菜单打开快捷面板。方向键选「元素导航」，按 OK 进入，再用方向键移动蓝框，OK 操作，返回退出。自绘界面可能没有可识别控件。
+- 在「语音中心」检查虚拟通道、试录和本机回放。开始音播放期间先缓存遥控器语音，松开后等缓冲送完。第三方输入程序需要在本机安装并核对快捷键，版本差异可能导致不可用。
+- 在「场景分享与高级设置」导出场景或单个组合操作，导入前核对程序、网址和预设文字。只使用可信配置，分享前移除个人路径和内容。换电脑后可检查失效路径。
+- 组合操作支持等待控件、聚焦、填入文字和条件点击。先在空白文档测试，保持目标窗口在前台。
+
+### Quick start
+
+Hold an unassigned Menu button while directly connected to open the quick panel. Choose element navigation with OK, move with the arrows and press Back to leave. Custom controls may be inaccessible. Use Voice Center for a local recording and playback check. Third-party dictation tools require a compatible local installation and matching shortcuts. Review shared scenes and workflows before importing. They can launch apps, enter text and click controls. Remove private paths and text before sharing.

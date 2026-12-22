@@ -17,13 +17,28 @@ internal sealed class AudioBridge : IDisposable {
     int frames,bytes,peak,queuedAtRelease;
     bool diagnostic, cue;
     readonly MicTone.Session tones=new MicTone.Session();
+    Thread cueWorker;
+    public void BeforeDictation(){
+        if(Environment.GetEnvironmentVariable("MI_CUES")!="1"||MicTone.Volume()==0)return;
+        cue=true;cueRequest=Elapsed();
+        cueWorker=new Thread(()=>tones.Signal(true)){IsBackground=true};
+        cueWorker.Start();
+        // The remote is already streaming to PCM memory. Keep the loud attack outside the communications session.
+        cueWorker.Join(645);
+    }
     public void StartCue(){
+        if(cueWorker!=null){
+            Play();
+            cueWorker.Join();
+            return;
+        }
         // The input is buffered independently. Do not add cue duration to the speech path.
         var playback=new Thread(Play){IsBackground=true};
         playback.Start();
-        cue=true;tones.Signal(true);
+        cue=true;cueRequest=Elapsed();tones.Signal(true);
         playback.Join();
     }
+    long cueRequest=-1;
     long energy, firstPcm, switched, invoked, playing;
     readonly Stopwatch timing=Stopwatch.StartNew();
     long keyUp=-1,drained=-1,stopped=-1,downCue=-1;
@@ -57,10 +72,55 @@ internal sealed class AudioBridge : IDisposable {
     volatile bool bad;
     public volatile bool Manual;
     public AudioBridge(ManualResetEvent end){released=end;}
-    static int Cable(bool input){
+    static readonly string PairFile=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"mic-cable.txt");
+    public static readonly string[] Pairs={"CABLE","CABLE-A","CABLE-B","CABLE-C","CABLE-D"};
+    public static string Pair(){
+        if(!File.Exists(PairFile))return "CABLE";
+        var name=File.ReadAllText(PairFile).Trim();
+        if(!Pairs.Contains(name))throw new InvalidDataException();
+        return name;
+    }
+    public static void SavePair(string name){
+        if(!Pairs.Contains(name))throw new InvalidDataException();
+        if(name!="CABLE"){Cable(false,name);Cable(true,name);}
+        var tmp=PairFile+Guid.NewGuid()+".tmp";
+        File.WriteAllText(tmp,name);
+        if(File.Exists(PairFile))File.Replace(tmp,PairFile,null);else File.Move(tmp,PairFile);
+    }
+    public static bool Available(string pair){
+        try{Cable(true,pair);Cable(false,pair);return true;}catch{return false;}
+    }
+    public static bool SignalTest(string pair){
+        if(!Pairs.Contains(pair))return false;
+        using(var lease=new CaptureLease())
+        using(var input=new WaveInEvent{DeviceNumber=Cable(true,pair),WaveFormat=new WaveFormat(16000,16,1),BufferMilliseconds=40})
+        using(var output=new WaveOutEvent{DeviceNumber=Cable(false,pair),DesiredLatency=80}){
+            byte[] data=new byte[16000];int matches=0;
+            for(int i=0;i<8000;i++){
+                short x=(short)(2400*Math.Sin(2*Math.PI*800*i/16000.0));
+                data[2*i]=(byte)x;data[2*i+1]=(byte)(x>>8);
+            }
+            input.DataAvailable+=(s,e)=>{
+                double si=0,co=0;
+                for(int i=0;i<e.BytesRecorded/2;i++){
+                    double x=BitConverter.ToInt16(e.Buffer,2*i);
+                    si+=x*Math.Sin(Math.PI*i/10);co+=x*Math.Cos(Math.PI*i/10);
+                }
+                if(Math.Sqrt(si*si+co*co)>e.BytesRecorded*40)Interlocked.Increment(ref matches);
+            };
+            using(var source=new RawSourceWaveStream(new MemoryStream(data),input.WaveFormat)){
+                output.Init(source);input.StartRecording();Thread.Sleep(90);output.Play();
+                Thread.Sleep(720);input.StopRecording();
+                return matches>=4;
+            }
+        }
+    }
+    public static bool HasCable(bool input){try{Cable(input);return true;}catch{return false;}}
+    static int Cable(bool input,string pair=null){
+        pair=pair??Pair();
         int count=input?WaveIn.DeviceCount:WaveOut.DeviceCount;
         return Enumerable.Range(0,count).Single(i=>(input?WaveIn.GetCapabilities(i).ProductName:WaveOut.GetCapabilities(i).ProductName)
-            .StartsWith(input?"CABLE Output (VB-Audio":"CABLE Input (VB-Audio",StringComparison.OrdinalIgnoreCase));
+            .StartsWith(pair+(input?" Output (VB-Audio":" Input (VB-Audio"),StringComparison.OrdinalIgnoreCase));
     }
     public static int CableStatus(){
         try{
@@ -117,23 +177,23 @@ internal sealed class AudioBridge : IDisposable {
          catch{bad=true;}
         finally{done.Set();ready.Set();released.Set();}
     }
-    public int Open(bool route=true){
+    public int Open(bool route=true,bool fixedInput=false){
         try{
             if(route&&!diagnostic)tones.Prepare();
             new Thread(Decode){IsBackground=true}.Start();
-            player.DeviceNumber=Cable(false);
+            var pair=Pair();player.DeviceNumber=Cable(false,pair);
             player.Init(pcm);
             string id;
             using(var e=new MMDeviceEnumerator()){
                 using(var d=e.EnumerateAudioEndPoints(DataFlow.Capture,DeviceState.Active)
-                        .Single(x=>x.FriendlyName.StartsWith("CABLE Output (VB-Audio",StringComparison.OrdinalIgnoreCase))){
+                        .Single(x=>x.FriendlyName.StartsWith(pair+" Output (VB-Audio",StringComparison.OrdinalIgnoreCase))){
                     id=d.ID;
                 }
             }
             if(!ready.WaitOne(1900)||bad||bytes==0)return codecError?11:12;
             if(!route)return 0;
             lease=new CaptureLease();
-            lease.Switch(id);switched=Elapsed();
+            if(!fixedInput){lease.Switch(id);switched=Elapsed();}else lease.Watch();
             return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex.GetType().Name+" "+ex.Message);return 11;}
     }
@@ -148,7 +208,11 @@ internal sealed class AudioBridge : IDisposable {
         if(keyUp>=0)drained=timing.ElapsedMilliseconds-keyUp;
         return pcm.BufferedBytes==0 && !bad;
     }
+    static bool RealSession(){
+        return File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MiScenes","capture.pending"));
+    }
     public int Test(bool wait){
+        if(!wait&&RealSession())return 18;
         diagnostic=true;
         int result=Open(wait);
         if(result!=0)return result;
@@ -161,15 +225,23 @@ internal sealed class AudioBridge : IDisposable {
                 if(high>100)voiced+=e.BytesRecorded;
                 received=Math.Max(received,high);
             };
+            if(!wait&&RealSession())return 18;
             reader.StartRecording();
             Play();
-            bool good=released.WaitOne(65000)&&Drain();
+            var watch=Stopwatch.StartNew();
+            while(!released.WaitOne(15)&&watch.ElapsedMilliseconds<65000)if(!wait&&RealSession())return 18;
+            while(!wait&&pcm.BufferedBytes>0&&watch.ElapsedMilliseconds<66000){
+                if(RealSession()){player.Stop();return 18;}
+                Thread.Sleep(10);
+            }
+            bool good=released.WaitOne(0)&&Drain();
             reader.StopRecording();
             Console.WriteLine("frames={0} pcm={1} peak={2} cable={3} voicedMs={4}",frames,bytes,peak,received,voiced/32);
             return good&&received>100&&bytes==frames*240&&voiced>=bytes*0.95?0:12;
         }
     }
     public void Dispose(){
+        if(cueWorker!=null)cueWorker.Join();
         try{player.Dispose();}catch{}
         if(lease!=null)lease.Dispose();
         if(cue){Thread.Sleep(30);if(keyUp>=0)downCue=timing.ElapsedMilliseconds-keyUp;tones.Signal(false);}
@@ -177,7 +249,7 @@ internal sealed class AudioBridge : IDisposable {
         try{
             string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MiScenes");
             Directory.CreateDirectory(dir);
-            string report=String.Format("{0:s} codec=libsbc frames={1} pcm={2} peak={3} released={4} error={5} switched={6} restoreError={7}",DateTime.Now,frames,bytes,peak,Manual,bad,lease!=null,CaptureLease.Failed)+Stats()+" queuedMs="+queuedAtRelease+" drainMs="+drained+" stopMs="+stopped+" endSignalMs="+downCue+" cues="+MicTone.Status;
+            string report=String.Format("{0:s} codec=libsbc frames={1} pcm={2} peak={3} released={4} error={5} switched={6} restoreError={7}",DateTime.Now,frames,bytes,peak,Manual,bad,switched>0,CaptureLease.Failed)+Stats()+" cueRequestMs="+cueRequest+" queuedMs="+queuedAtRelease+" drainMs="+drained+" stopMs="+stopped+" endSignalMs="+downCue+" cues="+MicTone.Status;
             File.WriteAllText(Path.Combine(dir,diagnostic?"test-status.txt":"bridge-status.txt"),report);
             if(!diagnostic && cue){
                 var path=Path.Combine(dir,"cue-history.txt");

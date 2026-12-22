@@ -86,6 +86,16 @@ internal static class MicTone {
         }
     }
     // Hold one endpoint and one shared-mode session across both cues.
+    // Some HDMI sinks gate all-zero PCM. Keep the pre-roll below -72 dBFS.
+    static byte[] Primer(int ms,int volume){
+        var p=new byte[ms*192];
+        var rnd=new Random(173);
+        for(int i=0;i<p.Length;i+=4){
+            int n=rnd.Next(-8,9)*volume/100;
+            p[i]=p[i+2]=(byte)n;p[i+1]=p[i+3]=(byte)(n>>8);
+        }
+        return p;
+    }
     public static int Pair(){
         try{
             int volume=Volume();
@@ -98,39 +108,43 @@ internal static class MicTone {
                 var buffer=new BufferedWaveProvider(new WaveFormat(48000,16,2)){ReadFully=true};
                 player.Init(buffer);
                 ProtectCue(d);
+                buffer.AddSamples(Primer(210,volume),0,210*192);
                 player.Play();
                 var warm=System.Diagnostics.Stopwatch.StartNew();
-                Status+=" fullCue=2 volume="+volume;
+                Status+=" fullCue=4 volume="+volume;
                 byte[] first=Samples(true,volume,local),last=Samples(false,volume,local);
                 foreach(bool start in new[]{true,false}){
                     if(Console.ReadLine()!=(start?"up":"down"))return 1;
-                    if(start){
-                        // Feed silence first so an idle HDMI sink can leave standby.
-                        int remaining=220-(int)warm.ElapsedMilliseconds;
-                        if(remaining>0)Thread.Sleep(remaining);
-                        Status+=" warmMs="+warm.ElapsedMilliseconds;
-                    }
-                    if(!start){
-                        using(var current=e.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia))
-                            if(current.ID!=d.ID)return 1;
-                        for(int i=0;i<10 && d.AudioEndpointVolume.Mute;i++)Thread.Sleep(20);
-                        Thread.Sleep(650);
-                    }
+                    using(var current=e.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia))
+                        if(current.ID!=d.ID)return 1;
+                    if(!start)for(int i=0;i<20 && d.AudioEndpointVolume.Mute;i++)Thread.Sleep(20);
+                    if(!start)Thread.Sleep(180);
+                    Status+=" warmMs="+warm.ElapsedMilliseconds;
                     if(d.AudioEndpointVolume.Mute||player.PlaybackState!=PlaybackState.Playing)return 1;
                     var data=start?first:last;
                     int sourcePeak=0;
                     for(int n=0;n<data.Length;n+=2)sourcePeak=Math.Max(sourcePeak,Math.Abs((int)BitConverter.ToInt16(data,n)));
                     Status+=" source="+sourcePeak+" master="+d.AudioEndpointVolume.MasterVolumeLevelScalar.ToString("F2");
+                    int lead=start?Math.Max(55,290-(int)warm.ElapsedMilliseconds-buffer.BufferedBytes/192):320;
+                    var pre=Primer(lead,volume);
+                    buffer.AddSamples(pre,0,pre.Length);
                     buffer.AddSamples(data,0,data.Length);
+                    var tail=Primer(135,volume);
+                    buffer.AddSamples(tail,0,tail.Length);
                     var timer=System.Diagnostics.Stopwatch.StartNew();
                     float peak=0;
                     // Acknowledgement allows the parent to mute or exit.
                     // Do not acknowledge until the whole cue has drained.
-                    int duration=data.Length/192+(start?360:85);
-                    while(timer.ElapsedMilliseconds<duration){
+                    long empty=-1;
+                    while(timer.ElapsedMilliseconds<2200){
+                        if(player.PlaybackState!=PlaybackState.Playing)return 1;
+                        if(buffer.BufferedBytes==0&&empty<0)empty=timer.ElapsedMilliseconds;
+                        if(empty>=0&&timer.ElapsedMilliseconds-empty>=135)break;
                         Thread.Sleep(10);
                         try{peak=Math.Max(peak,d.AudioMeterInformation.MasterPeakValue);}catch{}
                     }
+                    if(empty<0||buffer.BufferedBytes>0)return 1;
+                    Status+=" drainMs="+empty+" padMs="+lead;
                     Console.WriteLine(Status+(start?" up=":" down=")+peak.ToString("F3"));
                     Console.Out.Flush();Status="";
                 }
@@ -157,7 +171,7 @@ internal static class MicTone {
                     proc.StandardInput.Flush();
                     var line=proc.StandardOutput.ReadLineAsync();
                     sent=true;
-                    if(line.Wait(2300)&&line.Result!=null){
+                    if(line.Wait(3150)&&line.Result!=null){
                         Status+=line.Result;
                         if(!start){proc.Dispose();proc=null;}
                         return;

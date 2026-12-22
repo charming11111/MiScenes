@@ -552,6 +552,7 @@ impl Canvas {
                 v.prefs.theme,
             );
             self.txt(245, 182, 300, "场景与键位", 15, SOFT, true);
+            self.btn(v,322,[659,174,218,38],"场景分享与高级设置  ···",TINT,BLUE);
             self.rect([244, 218, 635, 180], 16, WHITE);
             for (i, (title, desc, action)) in [
                 ("导出场景", "保存全部场景、按键映射及应用关联", "导出文件"),
@@ -616,7 +617,7 @@ impl Canvas {
         self.txt(245, 72, 280, "启动与窗口", 15, SOFT, true);
         self.rect([244, 108, 635, 180], 16, WHITE);
         self.txt(245, 286, 320, "语音、鼠标与提示", 15, SOFT, true);
-        self.btn(v,320,[445,287,198,29],if v.prefs.home_codex{"主页唤起 Codex · 开"}else{"主页唤起 Codex · 关"},TINT,BLUE);
+        self.btn(v,320,[445,287,198,29],if v.prefs.home_task{"主页 · 任务视图"}else if v.prefs.home_codex{"主页 · 唤起 Codex"}else{"主页 · 关"},TINT,BLUE);
         self.btn(v,321,[650,287,226,29],if v.prefs.voice_codex{"长按话筒唤起 Codex · 开"}else{"长按话筒唤起 Codex · 关"},TINT,BLUE);
         self.rect([244, 318, 635, 240], 16, WHITE);
         for (i, (name, help, value)) in [
@@ -676,13 +677,13 @@ impl Canvas {
             if v.prefs.computer_mic {
                 "已关闭 · 使用电脑默认输入"
             } else {
-                "按住切换，松开恢复"
+                "按应用设置接通方式"
             },
             !v.prefs.computer_mic,
         );
         self.btn(v,309,[513,330,98,36],if v.prefs.silent_mic {"提示音关"} else {"提示音开"},TINT,BLUE);
         self.btn(v,310,[617,330,70,36],"音量",TINT,BLUE);
-        self.btn(v,308,[693,330,102,36],"适用应用",TINT,BLUE);
+        self.btn(v,308,[693,330,102,36],"语音中心",TINT,BLUE);
     }
     unsafe fn scene_popup(&self, v: &mut View) {
         let Some(id) = v.scene_menu else { return; };

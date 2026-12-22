@@ -52,11 +52,14 @@ internal sealed class CaptureLease : IDisposable {
         var ids=new[]{MicRoute.Current(1,0),MicRoute.Current(1,1),MicRoute.Current(1,2),cable};
         File.WriteAllLines(Marker+".new",ids);
         File.Move(Marker+".new",Marker);
+        Watch();
+        for(int i=0;i<3;i++)if(MicRoute.Current(1,i)!=cable)MicRoute.Set(cable,i);
+        for(int i=0;i<3;i++)if(MicRoute.Current(1,i)!=cable)throw new IOException();
+    }
+    public void Watch(){
         using(var p=Process.GetCurrentProcess()){
             Process.Start(new ProcessStartInfo(p.MainModule.FileName,"--guard "+p.Id){CreateNoWindow=true,UseShellExecute=false}).Dispose();
         }
-        for(int i=0;i<3;i++)if(MicRoute.Current(1,i)!=cable)MicRoute.Set(cable,i);
-        for(int i=0;i<3;i++)if(MicRoute.Current(1,i)!=cable)throw new IOException();
     }
     static readonly string MutePath=Path.Combine(Folder,"speaker.pending");
     public static void TrackMute(string id){
