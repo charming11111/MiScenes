@@ -158,6 +158,51 @@ pub fn key(b: &[u8]) -> Option<u16> {
 }
 #[path = "remote_audio.rs"]
 pub mod remote_audio;
+
+static LINK_EPOCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn link_lost() {
+    LINK_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+fn address(id: &str) -> Option<u64> {
+    let prefix = profile(id)?.prefix?;
+    u64::from_str_radix(id.strip_prefix(prefix)?.split_once('\\')?.0,16).ok()
+}
+#[test]
+fn bound_address_only() {
+    assert_eq!(address(&format!("{}0123456789AB\\1&2", DEVICES[0].prefix.unwrap())),Some(0x0123456789AB));
+    assert_eq!(address("UNKNOWN_0123456789AB\\1&2"),None);
+}
+pub fn watch_link(path: std::path::PathBuf, mut notify: impl FnMut(bool) -> bool) {
+    use windows::{Devices::Bluetooth::{BluetoothLEDevice,BluetoothConnectionStatus},Foundation::TypedEventHandler};
+    let Some(addr) = std::fs::read(path).ok()
+        .and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v|address(&v["InstanceId"].as_str()?.to_ascii_uppercase())) else {return};
+    let mut last=None;
+    loop {
+        let mut watch = || -> windows::core::Result<bool> {
+            let device=BluetoothLEDevice::FromBluetoothAddressAsync(addr)?.get()?;
+            let (tx,rx)=std::sync::mpsc::sync_channel(1);
+            let token=device.ConnectionStatusChanged(&TypedEventHandler::new(move |_,_|{
+                let _=tx.try_send(());
+                Ok(())
+            }))?;
+            let again=loop {
+                let Ok(status)=device.ConnectionStatus() else {break true};
+                let online=status==BluetoothConnectionStatus::Connected;
+                if last!=Some(online) {
+                    if !notify(online){break false}
+                    last=Some(online);
+                }
+                if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=rx.recv_timeout(std::time::Duration::from_secs(60)){break true}
+            };
+            let _=device.RemoveConnectionStatusChanged(token);
+            let _=device.Close();
+            Ok(again)
+        };
+        if matches!(watch(),Ok(false)){return}
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+}
 fn retry_after_connection(retry: usize, lifetime: std::time::Duration) -> usize {
     if lifetime >= std::time::Duration::from_secs(5) { 0 } else { retry }
 }
@@ -181,10 +226,16 @@ pub fn listen(path: std::path::PathBuf, mut emit: impl FnMut(usize, isize) -> bo
             }
             let connected = std::time::Instant::now();
             let mut last = 0;
+            let mut epoch = LINK_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
             let mut stream = remote_audio::Session::new();
             while let Ok(b) = stream.read(&mut f) {
                 if b.first() != Some(&1) {
                     continue;
+                }
+                let current = LINK_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+                if epoch != current {
+                    last = 0;
+                    epoch = current;
                 }
                 let now = key(&b).unwrap_or(0);
                 if last == now {

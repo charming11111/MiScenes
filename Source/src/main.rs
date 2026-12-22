@@ -2185,6 +2185,10 @@ fn main() {
         view::chrome(h);
         if use_q {
             let hwnd = h as usize;
+            let binding = remote.clone();
+            std::thread::spawn(move || {
+                quarbor::watch_link(binding, |online| PostMessageW(hwnd as _, REMOTE, 0, if online {3} else {2}) != 0)
+            });
             std::thread::spawn(move || {
                 quarbor::listen(remote, |k, d| PostMessageW(hwnd as _, REMOTE, k, d) != 0)
             });
@@ -2215,6 +2219,8 @@ fn main() {
         if std::env::args().any(|a| a == "--safe") {
             app.toggle_guard();
         }
+        let mut pipe_ready = false;
+        let mut ble_ready = true;
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, nil(), 0, 0) > 0 {
             if msg.hwnd == h && msg.message == WM_MOUSEWHEEL && app.editing == 0 && app.guard.is_none()
@@ -2447,12 +2453,25 @@ fn main() {
                         continue;
                     }
                     REMOTE if use_q => {
-                        if msg.wParam == 0 {
-                            app.direct = msg.lParam == 1;
+                        // A fresh key can arrive before the Bluetooth status callback.
+                        let wake = !ble_ready && pipe_ready && (1..=511).contains(&msg.wParam) && msg.lParam == 1;
+                        if msg.wParam == 0 || wake {
+                            if wake {
+                                ble_ready = true;
+                            } else {
+                                match msg.lParam {
+                                    0 | 1 => pipe_ready = msg.lParam == 1,
+                                    2 | 3 => ble_ready = msg.lParam == 3,
+                                    _ => continue,
+                                }
+                            }
+                            if app.direct == (pipe_ready && ble_ready) && app.reconnecting == !app.direct {continue}
+                            app.direct = pipe_ready && ble_ready;
                             app.reconnecting = !app.direct;
                             app.battery_update();
                             if !app.direct {
                                 app.confirm=None;
+                                quarbor::link_lost();
                                 app.stream_pending=None;
                                 app.recall_target=None;
                                 KillTimer(app.h,64);
@@ -2477,7 +2496,8 @@ fn main() {
                                 },
                             );
                             view::update(&app);
-                        } else if app.direct && msg.wParam <= 511 {
+                        }
+                        if app.direct && (1..=511).contains(&msg.wParam) {
                             app.edge(
                                 msg.wParam as u16,
                                 msg.lParam == 1,
