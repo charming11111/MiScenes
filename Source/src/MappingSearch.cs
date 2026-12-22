@@ -49,6 +49,19 @@ internal static class StudioStyle {
             if(c.HasChildren)Apply(c);
         }
     }
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int SetWindowTheme(IntPtr h,string app,string sub);
+    static void FitColumns(ListView list){
+        int width=list.ClientSize.Width;
+        if(width<250)return;
+        int used=0;
+        int[] weights={19,13,10,30,28};
+        for(int i=0;i<5;i++){
+            int size=i==4?width-used:width*weights[i]/100;
+            if(list.Columns[i].Width!=size)list.Columns[i].Width=size;
+            used+=size;
+        }
+    }
     internal static void Search(string[][] rows){
         using(var f=new Form{Text="MiScenes · 映射搜索",AutoScroll=true,ClientSize=new Size(820,521),BackColor=Paper,ForeColor=Ink,
             StartPosition=FormStartPosition.CenterScreen,Font=new Font("Microsoft YaHei UI",10),MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog}){
@@ -58,6 +71,23 @@ internal static class StudioStyle {
             var status=new Label{Bounds=new Rectangle(22,471,775,35),ForeColor=Muted};
             list.Columns.Add("场景",137);list.Columns.Add("按键",88);list.Columns.Add("手势",72);list.Columns.Add("映射动作",230);list.Columns.Add("全局优先级",218);
             f.Controls.AddRange(new Control[]{new Label{Bounds=new Rectangle(22,15,758,29),Text="搜索场景、实体键或动作名称    ·    选择一项查看完整映射"},box,conflicts,list,status});
+            list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
+            list.HideSelection=false;list.OwnerDraw=true;
+            list.HandleCreated+=(s,e)=>{if(Dark)SetWindowTheme(list.Handle,"DarkMode_Explorer",null);};
+            list.DrawColumnHeader+=(s,e)=>{
+                using(var b=new SolidBrush(Tint))e.Graphics.FillRectangle(b,e.Bounds);
+                var r=e.Bounds;r.Inflate(-6,0);
+                TextRenderer.DrawText(e.Graphics,e.Header.Text,list.Font,r,Accent,TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine);
+            };
+            list.DrawItem+=(s,e)=>{};
+            list.DrawSubItem+=(s,e)=>{
+                bool selected=e.Item.Selected;
+                using(var b=new SolidBrush(selected?Tint:(e.ItemIndex%2==0?Card:(Dark?Color.FromArgb(28,37,55):Color.FromArgb(248,250,255)))))
+                    e.Graphics.FillRectangle(b,e.Bounds);
+                var r=e.Bounds;r.Inflate(-6,0);
+                TextRenderer.DrawText(e.Graphics,e.SubItem.Text,list.Font,r,e.Item.ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+            };
+            f.Shown+=(s,e)=>FitColumns(list);
             Action refresh=()=>{
                 list.BeginUpdate();list.Items.Clear();
                 foreach(var row in rows){
@@ -65,7 +95,7 @@ internal static class StudioStyle {
                     if(String.Join(" ",row).IndexOf(box.Text.Trim(),StringComparison.OrdinalIgnoreCase)<0)continue;
                     list.Items.Add(new ListViewItem(row){ForeColor=row[4].StartsWith("冲突")?(Dark?Color.SandyBrown:Color.Sienna):Ink});
                 }
-                list.EndUpdate();status.Text=list.Items.Count+" 项    ·    全局映射优先于同一手势的场景映射。修改请返回主界面选择实体键。";
+                list.EndUpdate();if(f.Visible)FitColumns(list);status.Text=list.Items.Count+" 项    ·    全局映射优先于同一手势的场景映射。修改请返回主界面选择实体键。";
             };
             list.SelectedIndexChanged+=(s,e)=>{if(list.SelectedItems.Count==1)status.Text=String.Join("  ·  ",list.SelectedItems[0].SubItems.Cast<ListViewItem.ListViewSubItem>().Select(x=>x.Text));};
             box.TextChanged+=(s,e)=>refresh();conflicts.CheckedChanged+=(s,e)=>refresh();
