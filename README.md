@@ -1,4 +1,8 @@
-# MiScenes · 0.7 Beta 2
+# MiScenes · 0.8 Beta 1
+
+**0.8 Beta 1 本地测试版** · 在「设置 → 常规」打开应用适配中心或自定义快捷面板。网站关联依据前台标题，指定播放中规则后才查询系统媒体会话。微信、豆包可选择聊天阅读模板。下方下载链接仍指向已发布的 0.7 Beta 2。
+
+**0.8 Beta 1 local preview** · Open Settings → General for app and site rules or the nine-tile quick panel. Site detection uses the foreground title. Playing rules additionally require a matching Windows media session. Download links below still point to the published 0.7 Beta 2.
 
 [历史版本 / All releases](https://github.com/charming11111/MiScenes/releases)
 

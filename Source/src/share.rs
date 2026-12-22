@@ -85,7 +85,7 @@ impl App{
             "预览并合并场景…".into(),"导出一个组合操作…".into(),"导入组合操作到当前按键…".into(),
             "恢复当前内置场景的键位…".into(),"从内置模板创建场景…".into(),
             format!("长按菜单打开面板 · {}",state(!prefs.disable_desk)),
-            "设置面板底行 · 绑定组合操作…".into(),
+            "自定义快捷面板…".into(),
             format!("鼠标吸附 · {}",state(prefs.snap)),
             format!("加速曲线 · {}",["标准","平缓","快速"][prefs.accel.min(2)]),
             format!("模式提示 · {}",state(!prefs.quiet_mode)),format!("操作提示 · {}",state(!prefs.quiet_ops)),
@@ -144,13 +144,7 @@ impl App{
                 }
             }
             7=>prefs.disable_desk=!prefs.disable_desk,
-            8=>{
-                let slot=menu(self.h,&["左".into(),"中".into(),"右".into()]);if slot==0{return Ok(())}
-                let mut labels=vec!["还原默认".into()];labels.extend(choices.iter().map(|x|x.1.clone()));
-                let n=menu(self.h,&labels);if n==0{return Ok(())}
-                let key=if n==1{0}else{choices[n-2].0};
-                prefs.tiles[slot-1]=key;prefs.tile_names[slot-1]=c.flows.get(&key).map(|x|x.name.clone()).unwrap_or_default();
-            }
+            8=>{self.open_center(true);return Ok(())}
             9=>prefs.snap=!prefs.snap,
             10=>prefs.accel=(prefs.accel.min(2)+1)%3,
             11=>prefs.quiet_mode=!prefs.quiet_mode,

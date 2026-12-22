@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 mod battery;
 mod desktop;
+mod center;
+mod playback;
 mod share;
 mod flows;
 mod updates;
@@ -1010,7 +1012,7 @@ impl App {
         self.cmd(id as usize, 0);
     }
     unsafe fn sync(&mut self) {
-        if self.pointer.active {
+        if self.pointer.active || flows::editing() {
             return;
         }
         if self.guard.is_some()
@@ -1031,9 +1033,17 @@ impl App {
             view::update(self);
         }
         if self.picker.is_some_and(|p| p.capturing()) { return; }
-        let Some(ctx) = smart::foreground(self.h) else {
+        let Some(mut ctx) = smart::foreground(self.h) else {
             return;
         };
+        if self.c.auto && ctx.kind==Some(4) {
+            if let Some(site)=ctx.site {
+                let key=center::playing_key(site);
+                if self.c.scenes.iter().any(|s|s.apps.contains(&key)){
+                    ctx.playing=playback::active(self.h,&ctx);
+                }
+            }
+        }
         if !ctx.exe.is_empty()
             && !matches!(
                 ctx.exe.as_str(),
@@ -1424,8 +1434,8 @@ impl App {
             return;
         }
         let chat = self.direct
-            && self.c.scenes[self.c.selected].kind == Some(9)
-            && matches!(idx, 9 | 10)
+            && ((self.c.scenes[self.c.selected].kind == Some(9) && matches!(idx,9|10))
+                || (idx<2 && model::repeat_wheel(self.effective(idx))))
             && matches!(a, 20 | 21);
         if douyin && self.author_busy && matches!(a, 20 | 21) {
             return;
@@ -2545,6 +2555,7 @@ fn main() {
                         app.check_version(false);
                     }
                     updates::READY => app.version_result(),
+                    playback::CHANGED=>app.sync(),
                     WM_TIMER if msg.wParam == 52 => app.sync(),
                     v if v == TRAY + 4096 => match msg.lParam as u32 {
                         WM_LBUTTONUP => app.cmd(21, 0),

@@ -26,6 +26,7 @@ pub struct Prefs {
     pub snap:bool,
     pub mouse_hold:bool,
     pub accel:usize,
+    pub panel:Vec<center::Tile>,
     pub tiles:[usize;3],
     pub tile_names:[String;3],
     pub quiet_ops:bool,
@@ -175,6 +176,7 @@ impl App {
             view::update(self);
             return;
         }
+        if id==323||id==324 {self.open_center(id==324);return;}
         if id==322 {self.toolbox();return;}
         if (300..=303).contains(&id) {
             self.manage(id);

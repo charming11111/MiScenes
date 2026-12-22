@@ -550,6 +550,11 @@ class MiVoice {
     static ManualResetEvent released=new ManualResetEvent(false);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     static int Main(string[] args){
+        if(args.Length>=2&&args[0]=="--center"){
+            SetProcessDPIAware();int rc=2;
+            var thread=new Thread(()=>{rc=SceneCenter.Run(args);});
+            thread.SetApartmentState(ApartmentState.STA);thread.Start();thread.Join();return rc;
+        }
         if(args.Length>1&&args[0].StartsWith("--desk")){
             SetProcessDPIAware();int code=0;
             var desk=new Thread(()=>{code=FlowWindow.DeskMain(args);});

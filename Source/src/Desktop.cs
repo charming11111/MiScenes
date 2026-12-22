@@ -60,7 +60,7 @@ internal partial class FlowWindow {
         if(n!=null&&Score(p,n.Center,-1)<32*32&&GetForegroundWindow()==h&&Cursor.Position==p)Cursor.Position=n.Center;
         return 0;
     }
-    static int Desktop(IntPtr h,string[] labels){
+    static int Desktop(IntPtr h,string[] labels,int mask=1,bool grid=false){
         int result=0,sel=0;bool nav=false;
         Item selected=null;var origin=Cursor.Position;
         var area=Screen.FromHandle(h).WorkingArea;
@@ -90,9 +90,9 @@ internal partial class FlowWindow {
                 if(k>=0)last.Restart();
                 if(k==255||k==7||k==8||k==6){win.Close();return;}
                 if(!nav){
-                    if(k>=0&&k<4){int next=sel+(k==0?-3:k==1?3:k==2?-1:1);if(next>=0&&next<labels.Length)sel=next;win.Invalidate();}
+                    if(k>=0&&k<4){int next=sel+(k==0?-3:k==1?3:k==2?-1:1);if(next>=0&&next<labels.Length&&(k<2||next/3==sel/3))sel=next;win.Invalidate();}
                     if(k!=4)return;
-                    if(sel!=0){result=sel;win.Close();return;}
+                    if((mask&(1<<sel))==0){result=grid?30+sel:sel;win.Close();return;}
                     nav=true;win.BackColor=Color.Magenta;win.TransparencyKey=Color.Magenta;k=-1;win.Bounds=new Rectangle(-30000,-30000,12,12);
                 }
                 if(k<0&&selected!=null&&refresh.ElapsedMilliseconds<360)return;
@@ -125,6 +125,7 @@ internal partial class FlowWindow {
             }
             var h=new IntPtr(long.Parse(args[1]));
             if(args[0]=="--desk-snap")return Snap(h,new Point(int.Parse(args[2]),int.Parse(args[3])));
+            if(args[0]=="--desk-grid" && args.Length==12)return Desktop(h,args.Skip(3).ToArray(),int.Parse(args[2]),true);
             return Desktop(h,args.Skip(2).ToArray());
         }catch{return 20;}
     }

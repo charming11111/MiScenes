@@ -258,6 +258,9 @@ pub struct Gesture {
     held: bool,
     repeat_at: Option<u64>,
 }
+pub fn repeat_wheel(a:[usize;3])->bool {
+    matches!(a,[20,0,20]|[21,0,21])
+}
 impl Gesture {
     pub fn input(
         &mut self,
@@ -314,7 +317,8 @@ impl Gesture {
             }
             return self.step(t, edge, a);
         }
-        let scroll = matches!(a, [20 | 21, 0, 0]);
+        let volume = volume || repeat_wheel(a);
+        let scroll = matches!(a, [20 | 21, 0, 0]) || repeat_wheel(a);
         if !volume || !(scroll || matches!(a, [6 | 7, 0, 0])) {
             return self.step(t, edge, a);
         }

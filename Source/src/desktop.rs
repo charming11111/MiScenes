@@ -4,24 +4,17 @@ use std::os::windows::process::CommandExt;
 use std::io::Write;
 pub const OPEN:usize=0x3002;
 pub const WATCH:usize=68;
-pub struct Desk {child:Child,input:ChildStdin,window:usize,actions:Vec<usize>,started:Instant}
+pub struct Desk {child:Child,input:ChildStdin,window:usize,actions:Vec<center::Tile>,started:Instant}
 impl Drop for Desk{
     fn drop(&mut self){let _=self.child.kill();let _=self.child.wait();}
 }
 impl App{
     pub(super) unsafe fn launch_desk(&mut self,h:HWND){
         if self.desk.is_some()||self.author_busy||self.paused||self.test||self.pointer.active||!self.direct||self.guard.is_some()||h.is_null(){return}
-        let mut labels=vec!["元素导航".to_string(),"鼠标模式".into(),"任务视图".into(),"上一场景".into(),"播放 / 暂停".into(),"下一场景".into()];
-        let mut actions=Vec::new();
-        for slot in 0..3{
-            let id=self.prefs.tiles[slot];
-            if let Some(flow)=self.c.flows.get(&id).filter(|f|f.name==self.prefs.tile_names[slot]){
-                labels.push(flow.name.clone());actions.push(id);
-            }else{
-                labels.push(["音量 −","静音","音量 ＋"][slot].into());actions.push([7,8,6][slot]);
-            }
-        }
-        if let Ok(mut child)=Command::new(self.path.with_file_name("MiVoice.exe")).arg("--desk").arg((h as usize).to_string()).args(labels).creation_flags(0x08000000).stdin(Stdio::piped()).spawn(){
+        let actions=center::layout(&self.c,&self.prefs);
+        let labels=actions.iter().map(|t|t.name.clone());
+        let mask=actions.iter().enumerate().filter(|(_,t)|t.id==center::NAV).fold(0usize,|m,(i,_)|m|(1<<i));
+        if let Ok(mut child)=Command::new(self.path.with_file_name("MiVoice.exe")).arg("--desk-grid").arg((h as usize).to_string()).arg(mask.to_string()).args(labels).creation_flags(0x08000000).stdin(Stdio::piped()).spawn(){
             let input=child.stdin.take().unwrap();
             self.desk=Some(Desk{input,child,window:h as usize,actions,started:Instant::now()});
             self.g=Default::default();
@@ -45,11 +38,30 @@ impl App{
                 let actions=d.actions.clone();
                 self.desk.take();
                 match status.code().unwrap_or(0){
-                    1=>self.pointer_mode(true),
-                    2=>{send(flows::HOME);},
-                    x @ (3|5)=>{self.c.cycle(x==5);self.temporary_scene=Some(self.ctx.window);self.blocked=false;self.refresh();self.scene_notice();},
-                    4=>{send(15);},
-                    n @ 6..=8=>{let a=actions[n as usize-6];if a>=flows::BASE{self.run_flow(a,fg);}else{send(a);}},
+                    n @ 30..=38=>{
+                        let tile=&actions[n as usize-30];
+                        match tile.id {
+                            26=>self.pointer_mode(true),
+                            x @ (18|19)=>{
+                                if self.c.auto {
+                                    self.c.cycle(x==18);
+                                    self.temporary_scene=Some(self.ctx.window);
+                                    self.scene_top=scene_top(self.scene_top,self.c.scenes.len(),self.c.selected);
+                                    self.blocked=false;
+                                    self.refresh();
+                                } else {
+                                    let mut fixed=self.c.clone();
+                                    fixed.cycle(x==18);
+                                    self.commit(fixed);
+                                }
+                                self.scene_notice();
+                            }
+                            center::APP=>self.launch_app_tile(tile.path.clone(),fg),
+                            a if a>=flows::BASE=>self.run_flow(a,fg),
+                            center::NAV=>{},
+                            a=>{if !send(a){self.operation_notice("操作未完成")}},
+                        }
+                    }
                     20|21=>self.operation_notice("控件不可用 · 可切换鼠标模式"),
                     _=>{}
                 }

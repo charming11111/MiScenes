@@ -38,7 +38,7 @@ impl Config{
 }
 static QUEUE:std::sync::Mutex<Vec<Reply>>=std::sync::Mutex::new(Vec::new());
 type Edit=(usize,usize,usize,bool);
-struct Reply{run:bool,edit:Option<Edit>,ok:bool,msg:String}
+struct Reply{center:Option<bool>,run:bool,edit:Option<Edit>,ok:bool,msg:String}
 unsafe extern "system" fn find_codex(h:HWND,out:isize)->i32{
     use windows_sys::Win32::System::Threading::*;
     if IsWindowVisible(h)==0||GetWindowTextLengthW(h)==0||!GetWindow(h,GW_OWNER).is_null(){return 1}
@@ -146,6 +146,16 @@ impl App{
         EnableWindow(self.h,0);
         self.flow_process(vec!["--flow-edit".into(),if app{"app"}else{"sequence"}.into(),caption],data,Some((i,k,slot,p.global)));
     }
+    pub(super) unsafe fn begin_center(&mut self,panel:bool,data:String){
+        EDITING.store(true,Ordering::Release);
+        EnableWindow(self.h,0);
+        self.g=Default::default();
+        self.flow_process(vec!["--center".into(),if panel{"panel"}else{"apps"}.into()],data,None)
+    }
+    pub(super) unsafe fn launch_app_tile(&self,path:String,h:HWND){
+        let f=Flow{name:"启动应用".into(),steps:vec![Step{kind:"app".into(),value:path,app:String::new(),disabled:false}]};
+        if f.valid(){self.flow_process(vec!["--flow-run".into(),(h as usize).to_string()],serde_json::to_string(&f).unwrap(),None);}
+    }
     unsafe fn flow_process(&self,args:Vec<String>,data:String,edit:Option<Edit>){
         let path=self.path.with_file_name("MiVoice.exe");let window=self.h as usize;
         std::thread::spawn(move||{
@@ -156,13 +166,18 @@ impl App{
                 p.wait_with_output()
             })();
             let (ok,msg)=match r{Ok(o)=>(o.status.success(),String::from_utf8_lossy(&o.stdout).into_owned()),Err(e)=>(false,e.to_string())};
-            QUEUE.lock().unwrap().push(Reply{run:args[0]=="--flow-run",edit,ok,msg});
+            QUEUE.lock().unwrap().push(Reply{center:(args[0]=="--center").then(||args[1]=="panel"),run:args[0]=="--flow-run",edit,ok,msg});
             PostMessageW(window as HWND,DONE,0,0);
         });
     }
     pub(super) unsafe fn flow_done(&mut self){
-        let Some(Reply{run,edit,ok,msg})=QUEUE.lock().unwrap().pop() else{return};
-        if edit.is_some(){EnableWindow(self.h,1);SetForegroundWindow(self.h);EDITING.store(false,Ordering::Release);}
+        let Some(Reply{center,run,edit,ok,msg})=QUEUE.lock().unwrap().pop() else{return};
+        if edit.is_some()||center.is_some(){EnableWindow(self.h,1);SetForegroundWindow(self.h);EDITING.store(false,Ordering::Release);}
+        if let Some(panel)=center{
+            if !ok{alert(self.h,"无法打开设置窗口，请检查 MiVoice.exe")}
+            else if let Err(e)=self.save_center(panel,&msg){alert(self.h,e)}
+            return
+        }
         if run&&!self.prefs.quiet_ops{self.operation_notice(if ok{"操作已完成"}else{"操作失败，请检查映射"});}
         if !ok{self.text(18,if msg.is_empty(){"操作未完成，请检查目标窗口或稍后再试"}else{&msg});return}
         if let Some((i,k,j,global))=edit{

@@ -1,4 +1,12 @@
-# 小米遥控器 · MiScenes 0.7 Beta 2 安装与使用
+# 小米遥控器 · MiScenes 0.8 Beta 1 安装与使用
+
+## 应用适配中心与快捷面板
+
+在「设置 → 常规」选择「应用适配中心」。搜索应用或网站，点「使用推荐」或指定已有场景，检查键位再保存。选择「恢复自动」并保存可移除指定关联。关闭智能模式时仍保持固定场景。微信和豆包可按需新建「聊天阅读」，方向上下滚动，长按连续滚动，不设置发送键。语音中心的麦克风授权单独管理。
+
+网站按前台浏览器标题识别。可分别给哔哩哔哩、YouTube 等网站设置普通、窗口播放、全屏规则。仅配置「播放中」时才查询 Windows 媒体会话。来源或标题不匹配时沿用普通规则。标题、网页布局、浏览器版本和媒体元数据都可能影响识别。优先级为播放中或全屏、普通网站（非全屏）、浏览器分类、进程、默认智能识别。
+
+在「设置 → 常规 → 自定义快捷面板」点击九宫格，选择操作、已有组合或本机 EXE，使用前移和后移调整顺序。保存后长按菜单，用方向键和 OK 执行，返回取消。自定义的菜单长按映射优先。应用路径属于本机设置，换电脑请重新选择。
 
 ## 启动应用和组合操作
 
@@ -82,7 +90,7 @@
 
 Settings → About shows the developer, project, license and feedback links. Automatic checks query the public GitHub releases list, including pre-releases, at most once every 24 hours by default. You can disable them or check manually. Updates are notification-only. No device bindings, profiles or recordings are sent.
 
-## 0.7 Beta 2 使用要点
+## 0.8 Beta 1 使用要点
 
 - 遥控器直连时，如果菜单键长按未分配，长按菜单打开快捷面板。方向键选「元素导航」，按 OK 进入，再用方向键移动蓝框，OK 操作，返回退出。自绘界面可能没有可识别控件。
 - 在「语音中心」检查虚拟通道、试录和本机回放。开始音播放期间先缓存遥控器语音，松开后等缓冲送完。第三方输入程序需要在本机安装并核对快捷键，版本差异可能导致不可用。

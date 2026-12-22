@@ -622,7 +622,9 @@ impl Canvas {
             );
             return;
         }
-        self.txt(245, 72, 280, "启动与窗口", 15, SOFT, true);
+        self.txt(245, 72, 200, "启动与窗口", 15, SOFT, true);
+        self.btn(v,323,[526,64,175,36],"应用适配中心",TINT,BLUE);
+        self.btn(v,324,[712,64,165,36],"自定义快捷面板",TINT,BLUE);
         self.rect([244, 108, 635, 180], 16, WHITE);
         self.txt(245, 286, 320, "语音、鼠标与提示", 15, SOFT, true);
         self.btn(v,320,[445,287,198,29],if v.prefs.home_task{"主页 · 任务视图"}else if v.prefs.home_codex{"主页 · 唤起 Codex"}else{"主页 · 关"},TINT,BLUE);
@@ -1202,6 +1204,8 @@ fn render_and_check_targets() {
         render(dc);
         GdiFlush();
         assert_eq!(hit(780 + 122 * 65536), 71);
+        assert_eq!(hit(580 + 80 * 65536),323);
+        assert_eq!(hit(782 + 80 * 65536),324);
         assert_eq!(hit(540 + 301*65536),320);
         assert_eq!(hit(721 + 301*65536),321);
         assert_ne!(hit(343 + 230 * 65536), 204);
