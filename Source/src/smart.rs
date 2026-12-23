@@ -526,7 +526,10 @@ fn fixed_scene_matching() {
 }
 impl Config {
     pub fn target(&self, ctx: &Context) -> Option<usize> {
-        if self.auto {
+        if self.auto && self.uniform {
+            if matches!(ctx.exe.as_str(),"searchhost.exe"|"searchapp.exe"|"startmenuexperiencehost.exe"){return None;}
+            self.scenes.iter().position(|s|s.kind==Some(10))
+        } else if self.auto {
             self.matching(ctx)
         } else {
             Some(self.selected)

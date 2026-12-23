@@ -241,6 +241,43 @@ fn old_and_new_voice_profiles(){
 fn task_action(idx:usize)->Option<usize>{
     match idx {0..=3=>Some(idx+2),4=>Some(22),6|7=>Some(10),_=>None}
 }
+const TAB_BACK:usize=0x3101;
+const TAB_NEXT:usize=0x3102;
+const TYPE_START:usize=0x3103;
+const TYPE_CLOSE:usize=0x3104;
+fn shell_hold(exe:&str,key:usize)->Option<[usize;3]> {
+    match (exe,key) {
+        ("startmenuexperiencehost.exe",0)=>Some([2,0,TAB_BACK]),
+        ("startmenuexperiencehost.exe",1)=>Some([3,0,TAB_NEXT]),
+        ("searchhost.exe"|"searchapp.exe",5)=>Some([TYPE_CLOSE,0,TYPE_START]),
+        _=>None,
+    }
+}
+#[test]
+fn shell_hold_separates_short_and_long(){
+    for (exe,k,short,long) in [("startmenuexperiencehost.exe",1,3,TAB_NEXT),("startmenuexperiencehost.exe",0,2,TAB_BACK),("searchhost.exe",5,TYPE_CLOSE,TYPE_START)] {
+        let mut g=Gesture::default();let keys=shell_hold(exe,k).unwrap();
+        assert_eq!(g.input(0,Some(true),keys,false),None);
+        assert_eq!(g.input(60,Some(false),keys,false),Some(short));
+        assert_eq!(g.input(100,Some(true),keys,false),None);
+        assert_eq!(g.input(1500,None,keys,false),Some(long));
+        assert_eq!(g.input(1510,Some(false),keys,false),None);
+    }
+    assert_eq!(shell_hold("chatgpt.exe",5),None);
+}
+fn shell_menu_key(exe:&str,idx:usize)->Option<u16>{
+    if !matches!(exe,"startmenuexperiencehost.exe"|"searchhost.exe"|"searchapp.exe"){return None;}
+    match idx {0=>Some(38),1=>Some(40),2=>Some(37),3=>Some(39),4=>Some(13),7|8=>Some(27),_=>None}
+}
+#[test]
+fn start_menu_navigation(){
+    for exe in ["startmenuexperiencehost.exe","searchhost.exe"]{
+        assert_eq!([0,1,2,3,4,7,8].map(|i|shell_menu_key(exe,i).unwrap()),[38,40,37,39,13,27,27]);
+        assert_eq!(shell_menu_key(exe,9),None);
+    }
+    assert_eq!(shell_menu_key("explorer.exe",8),None);
+    assert_eq!(shell_menu_key("chatgpt.exe",8),None);
+}
 unsafe fn in_task_view(hwnd:HWND)->bool{
     let mut buf=[0u16;96];
     let n=GetClassNameW(hwnd,buf.as_mut_ptr(),96).max(0) as usize;
@@ -340,6 +377,8 @@ struct App {
     power_start: Option<(Instant, bool)>,
     chat_scroll: Option<(usize, usize)>,
     author_busy: bool,
+    waiting_erase: Option<(Instant,usize)>,
+    waiting_hold: Option<(Instant,usize)>,
     stream_pending: Option<(Instant, usize)>,
     battery: Option<u8>,
     settings: bool,
@@ -396,6 +435,8 @@ impl App {
     }
     unsafe fn refresh(&mut self) {
         self.erase_pipe.take();
+        self.waiting_erase=None;
+        self.waiting_hold=None;
         self.stopping_voice = None;
         self.pending_send = false;
         self.confirm = None;
@@ -420,7 +461,7 @@ impl App {
                 "检测 · "
             } else if !self.c.auto {
                 "固定 · "
-            } else if self.blocked {
+            } else if self.c.uniform { "全局 · " } else if self.blocked {
                 "未匹配 · "
             } else {
                 "自动 · "
@@ -538,7 +579,7 @@ impl App {
         }
         let menu = self.scene_menu.take();
         if id == 580 { return; }
-        if self.settings && matches!(id, 2 | 3 | 4 | 35 | 36 | 39 | 42 | 100..=139 | 600..=602 | 141) {
+        if self.settings && matches!(id, 2 | 3 | 4 | 35 | 461 | 462 | 36 | 39 | 42 | 100..=139 | 600..=602 | 141) {
             self.settings = false;
         }
         let mut c = self.c.clone();
@@ -549,7 +590,7 @@ impl App {
         if self.guard.is_some() && !matches!(id, 0 | 5 | 21 | 22 | 39 | 63) {
             self.toggle_guard();
         }
-        if self.pointer.active && matches!(id, 2 | 3 | 4 | 16 | 35 | 36 | 39 | 70 | 100..=139 | 600..=602 | 141) {
+        if self.pointer.active && matches!(id, 2 | 3 | 4 | 16 | 35 | 461 | 462 | 36 | 39 | 70 | 100..=139 | 600..=602 | 141) {
             self.leave_pointer_silently();
         }
         match id {
@@ -777,14 +818,18 @@ impl App {
                 }
             }
             32 => self.menu(),
-            35 => {
-                c.auto = !c.auto;
+            35 | 461 | 462 => {
+                c.auto = id!=462;
+                c.uniform = id==461;
+                self.temporary_scene=None;
+                self.g=Default::default();
+                if c.uniform {if let Some(i)=c.scenes.iter().position(|s|s.kind==Some(10)){c.selected=i;}}
                 self.blocked = false;
                 self.ctx = Default::default();
                 self.commit(c);
                 self.text(
                     18,
-                    if self.c.auto {
+                    if self.c.uniform {"全局模式 · 统一使用通用控制"} else if self.c.auto {
                         "智能模式已开 · 根据前台应用自动切换"
                     } else {
                         "智能模式已关 · 点击左侧场景固定按键"
@@ -944,10 +989,12 @@ impl App {
         let m = CreatePopupMenu();
         AppendMenuW(
             m,
-            if self.c.auto { MF_CHECKED } else { 0 },
+            if self.c.auto && !self.c.uniform { MF_CHECKED } else { 0 },
             35,
             w("智能模式 · 自动匹配前台应用").as_ptr(),
         );
+        AppendMenuW(m,if self.c.uniform {MF_CHECKED}else{0},461,w("全局 · 通用控制").as_ptr());
+        AppendMenuW(m,if !self.c.auto {MF_CHECKED}else{0},462,w("关闭 · 固定所选场景").as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, nil());
         for (i, s) in self.c.scenes.iter().enumerate() {
             AppendMenuW(
@@ -1025,6 +1072,7 @@ impl App {
     unsafe fn sync(&mut self) {
         let fg=GetForegroundWindow() as usize;
         if self.ctx.window!=0 && fg!=self.ctx.window {
+            self.waiting_hold=None;
             self.cancel_power();
             self.g=Default::default();
             self.stream_pending=None;
@@ -1032,10 +1080,8 @@ impl App {
             self.chat_scroll=None;
             self.confirm=None;
             self.pending_send=false;
-            if self.pressed.contains(&self.c.codes[5]) && self.author_busy {
-                self.voice_pipe.take();
-                quarbor::remote_audio::finish(false);
-            }
+            // MiVoice checks the destination and tolerates transient focus changes
+            // for 320 ms. Do not tear down the audio feed on a single focus event.
         }
         if self.pointer.active && (!self.c.universal.exclude.is_empty()||!self.c.universal.volume_only.is_empty())
             && smart::foreground(self.h).is_some_and(|c|self.c.universal.restricted(&c.exe)){
@@ -1153,6 +1199,7 @@ impl App {
     }
     fn remote_allowed(&self)->bool{self.voice_mode().is_some()}
     fn use_stream(&self)->bool{
+        if self.c.uniform{return false}
         match self.voice_mode().as_deref(){
             Some("sample")=>true,
             Some("native")=>!matches!(self.ctx.exe.as_str(),"codex.exe"|"chatgpt.exe"),
@@ -1178,6 +1225,31 @@ impl App {
                 );
             }
             return;
+        }
+        if self.blocked && self.direct && self.c.auto && self.c.universal.enabled && self.ctx.window==fg as usize
+            && self.c.global[idx]==[0;3] && shell_hold(&self.ctx.exe,idx).is_some_and(|keys|keys.contains(&a)){
+            if [16,17,18,91,92].iter().any(|&key|GetAsyncKeyState(key)<0){return}
+            match a{
+                TAB_BACK|TAB_NEXT=>{
+                    use std::os::windows::process::CommandExt;
+                    let _=std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
+                        .arg((fg as usize).to_string()).arg(if a==TAB_NEXT{"--start-all"}else{"--start-pinned"})
+                        .creation_flags(0x08000000).spawn();
+                }
+                TYPE_START=>{
+                    if self.pressed.contains(&self.c.codes[5]){
+                        if self.prefs.computer_mic {send_keys(&[91,72],fg);}
+                        else if !self.author_busy {
+                            self.stream_pending=Some((Instant::now()-std::time::Duration::from_millis(220),fg as usize));
+                            SetTimer(self.h,PULSE,20,None);
+                        }else{self.operation_notice("正在收尾 · 请稍候");}
+                    }
+                }
+                TYPE_CLOSE=>{send_keys(&[27],fg);}
+                2|3=>{send_keys(&[VK[a]],fg);}
+                _=>{}
+            }
+            return
         }
         if self.c.system_scene() && fg!=self.h && matches!(a,2..=5|22|0x1209|0x1225|0x1226|0x1479|0x111b|0x1853|0x1332)
             && [16,17,18,91,92].iter().any(|&key|GetAsyncKeyState(key)<0) { self.g[idx]=Default::default();return; }
@@ -1340,7 +1412,7 @@ impl App {
             if deleting
                 && (idx != 7
                     || self.c.scenes[self.c.selected].keys[7][0] != 35
-                    || !self.pressed.contains(&self.c.codes[7]))
+                    || (!self.pressed.contains(&self.c.codes[7]) && !self.confirm.is_some_and(|(win,t)|win==fg as usize && t.elapsed().as_millis()<500)))
             {
                 return;
             }
@@ -1355,18 +1427,33 @@ impl App {
                 self.text(18, "等待听写结束后发送");
                 return;
             }
+            if deleting && self.author_busy && self.stopping_voice==Some(fg as usize)
+                && !self.pressed.contains(&self.c.codes[5]) {
+                self.waiting_erase=Some((Instant::now(),fg as usize));
+                self.pending_send=false;
+                SetTimer(self.h,PULSE,25,None);
+                return;
+            }
+            if a==28 && idx==5 && self.author_busy && self.pressed.contains(&self.c.codes[5])
+                && self.direct && matches!(self.ctx.exe.as_str(),"codex.exe"|"chatgpt.exe") {
+                self.pending_send=false;
+                self.waiting_hold=Some((Instant::now(),fg as usize));
+                SetTimer(self.h,PULSE,25,None);
+                if !self.prefs.quiet_voice {self.operation_notice("正在收尾 · 请按住等待提示音");}
+                return;
+            }
             if (!deleting && idx != 5)
                 || !self.direct
                 || self.author_busy
                 || !matches!(self.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
-                || self.mapped_keys(5)[2] != 28
+                || (!deleting && self.mapped_keys(5)[2] != 28)
                 || (!deleting && !sending && !self.pressed.contains(&self.c.codes[5]))
             {
                 return;
             }
             let authorized = self.confirm.is_some_and(|(win, t)| win == fg as usize && t.elapsed().as_secs() < 60);
             if sending && !authorized {
-                self.operation_notice("请先听写 · 发送限当前对话 60 秒内");
+                // Stray taps after Bluetooth wake must never submit an unverified draft.
                 self.text(18, "请先按住话筒听写");
                 return;
             }
@@ -1393,7 +1480,7 @@ impl App {
                 .arg(target.to_string())
                 .arg(if deleting {
                     if !authorized {
-                        "--dismiss-only"
+                        "--focused-erase"
                     } else if self.panel_voice {
                         "--erase-panel"
                     } else {
@@ -1421,7 +1508,7 @@ impl App {
             };
             self.pending_send = false;
             if deleting {
-                self.erase_pipe = child.stdin.take();
+                if self.pressed.contains(&self.c.codes[7]){self.erase_pipe = child.stdin.take();}else{drop(child.stdin.take());}
             } else {
                 if remote_hold {
                     quarbor::remote_audio::arm(child.stdin.take().unwrap());
@@ -1534,10 +1621,12 @@ impl App {
         if down || self.c.codes[..2].contains(&code) {
             self.chat_scroll = None;
         }
+        if down {self.waiting_erase=None;}
         if !down && self.c.codes[7] == code {
             self.erase_pipe.take();
         }
         if !down && self.c.codes[5] == code {
+            self.waiting_hold=None;
             if self.recall_target.is_some_and(|x|x.1){self.recall_target=None;KillTimer(self.h,64);}
             self.stream_pending = None;
             quarbor::remote_audio::finish(true);
@@ -1547,6 +1636,7 @@ impl App {
             }
         }
         if down && self.c.codes[5] != code {
+            self.waiting_hold=None;
             self.pending_send = false;
         }
         if down {
@@ -1704,6 +1794,23 @@ impl App {
         if self.guard.is_some() && GetForegroundWindow() != self.h {
             return;
         }
+        if self.direct && self.c.auto && self.c.universal.enabled && self.guard.is_none()
+            && self.ctx.window==current && self.blocked && self.c.global[idx]==[0;3] {
+            if let Some(keys)=shell_hold(&self.ctx.exe,idx){
+                if let Some(action)=self.g[idx].input(self.clock.elapsed().as_millis() as u64,Some(down),keys,false){
+                    self.act(action,idx);
+                }
+                SetTimer(self.h,PULSE,25,None);
+                return;
+            }
+            if let Some(vk)=shell_menu_key(&self.ctx.exe,idx){
+                self.g[idx]=Default::default();
+                if down && ![16,17,18,91,92].iter().any(|&key|GetAsyncKeyState(key)<0){
+                    send_keys(&[vk],current as HWND);
+                }
+                return;
+            }
+        }
         if self.direct && self.guard.is_none() && in_task_view(current as HWND) {
             self.g=Default::default();
             if down && GetForegroundWindow() as usize==current {
@@ -1763,6 +1870,31 @@ impl App {
         SetTimer(self.h, PULSE, 30, None);
     }
     unsafe fn tick(&mut self) {
+        if let Some((t,h))=self.waiting_erase {
+            if self.ctx.window!=h || GetForegroundWindow() as usize!=h || self.started_for!=h || self.paused
+                || !self.direct || t.elapsed().as_millis()>2500 || self.effective(7)[0]!=35 {
+                self.waiting_erase=None;
+            }else if !self.author_busy {
+                self.waiting_erase=None;
+                if self.confirm.is_some_and(|(win,_)|win==h) {
+                    self.act(35,7);
+                }
+            }
+        }
+        if let Some((at,target))=self.waiting_hold {
+            let valid=self.direct && !self.paused && !self.test && !self.pointer.active
+                && self.guard.is_none() && !flows::editing() && self.learn.is_none()
+                && self.ctx.window==target && self.started_for==target
+                && self.pressed.contains(&self.c.codes[5]) && self.effective(5)[2]==28;
+            match resume_hold(valid,target,GetForegroundWindow() as usize,at.elapsed().as_millis(),self.author_busy){
+                Some(start)=>{
+                    self.waiting_hold=None;
+                    if start {self.act(28,5);}
+                    else if valid && !self.prefs.quiet_voice {self.operation_notice("未开始录音 · 请松开后重试");}
+                }
+                None=>{}
+            }
+        }
         if let Some((t, target)) = self.stream_pending {
             if self.author_busy
                 || self.paused
@@ -1777,13 +1909,15 @@ impl App {
             } else if t.elapsed().as_millis() >= 220 {
                 self.stream_pending = None;
                 use std::os::windows::process::CommandExt;
-                if self.use_stream() {
+                let search=self.c.auto && self.c.universal.enabled && self.blocked &&
+                    self.ctx.window==target && shell_hold(&self.ctx.exe,5).is_some() && !self.prefs.computer_mic;
+                if search || self.use_stream() {
                     if let Ok(mut child) =
                         std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
                             .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })
                             .arg(target.to_string())
                             .env("MI_LAUNCH_MS",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string())
-                            .arg("--stream")
+                            .arg(if search{"--search-voice"}else{"--stream"})
                             .stdin(std::process::Stdio::piped())
                             .creation_flags(0x08000000)
                             .spawn()
@@ -1856,10 +1990,23 @@ impl App {
                 self.act(a, i);
             }
         }
-        if self.stream_pending.is_none() && self.g.iter().all(|x| !x.busy()) {
+        if self.waiting_erase.is_none() && self.waiting_hold.is_none() && self.stream_pending.is_none() && self.g.iter().all(|x| !x.busy()) {
             KillTimer(self.h, PULSE);
         }
     }
+}
+// Never resume a released hold or switch the destination of a recording.
+fn resume_hold(valid:bool,target:usize,fg:usize,ms:u128,busy:bool)->Option<bool>{
+    if !valid || target==0 || fg!=target || ms>4000 {Some(false)}
+    else if busy {None} else {Some(true)}
+}
+#[test]
+fn next_recording_waits_only_while_held(){
+    assert_eq!(resume_hold(true,7,7,500,true),None);
+    assert_eq!(resume_hold(true,7,7,1800,false),Some(true));
+    assert_eq!(resume_hold(false,7,7,1800,false),Some(false));
+    assert_eq!(resume_hold(true,7,8,1800,false),Some(false));
+    assert_eq!(resume_hold(true,7,7,4100,false),Some(false));
 }
 const POWER_TIMER:usize=65;
 const LOCK_MS:u128=2000;
@@ -2237,6 +2384,8 @@ fn main() {
             power_start: None,
             chat_scroll: None,
             author_busy: false,
+            waiting_erase: None,
+            waiting_hold: None,
             stream_pending: None,
             battery: None,
             settings: false,
@@ -2496,6 +2645,9 @@ fn main() {
                             }
                         }
                         let problem=match msg.wParam {
+                            153=>"Windows 搜索框未聚焦 · 请重新打开搜索",
+                            154=>"Windows 听写未接入虚拟麦克风",
+                            155=>"系统听写未返回文字 · 请检查听写浮窗",
                             119|129=>"转写失败 · 按返回关闭提示",
                             151=>"已关闭录音提示 · 可以重新听写",
                             152=>"未确认关闭按钮 · 未删除文字",

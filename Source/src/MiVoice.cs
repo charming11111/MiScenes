@@ -7,13 +7,138 @@ using A=System.Windows.Automation.AutomationElement;
 partial class MiVoice {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    static bool IsOwner(IntPtr h,params string[] names){
+        if(GetForegroundWindow()!=h)return false;
+        int id;GetWindowThreadProcessId(h,out id);
+        using(var p=Process.GetProcessById(id))return Array.Exists(names,s=>s.Equals(p.ProcessName,StringComparison.OrdinalIgnoreCase));
+    }
+    static A ById(A root,string key){
+        return root.FindFirst(TreeScope.Descendants,new PropertyCondition(A.AutomationIdProperty,key));
+    }
+    static int FocusGroup(IntPtr h,bool all){
+        if(!IsOwner(h,"StartMenuExperienceHost"))return 2;
+        var root=A.FromHandle(h);
+        var tree=TreeWalker.ControlViewWalker;
+        A group=ById(root,all?"AllListHeading":"PinnedList");
+        if(group==null)return 4;
+        if(all)group=tree.GetNextSibling(group);
+        for(int i=0;i<24&&group!=null&&GetForegroundWindow()==h;i++){
+            A item=group.FindFirst(TreeScope.Descendants,new AndCondition(
+                new PropertyCondition(A.ControlTypeProperty,ControlType.ListItem),
+                new PropertyCondition(A.IsKeyboardFocusableProperty,true)));
+            if(item!=null&&item.Current.IsEnabled){
+                object scroll;
+                if(item.TryGetCurrentPattern(ScrollItemPattern.Pattern,out scroll))((ScrollItemPattern)scroll).ScrollIntoView();
+                if(GetForegroundWindow()!=h)return 2;
+                item.SetFocus();return 0;
+            }
+            if(!all)break;
+            group=tree.GetNextSibling(group);
+        }
+        return 4;
+    }
+    static void SearchReport(string stage){
+        try{
+            string dir=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MiScenes");
+            System.IO.File.AppendAllText(System.IO.Path.Combine(dir,"search-voice.log"),DateTime.Now.ToString("HH:mm:ss ")+stage+Environment.NewLine);
+        }catch{}
+    }
+    static bool Chord(int key,bool alt){
+        foreach(var k in new[]{16,17,18,91,92,key})if(GetAsyncKeyState(k)<0)return false;
+        ushort[] keys=alt?new ushort[]{91,18,(ushort)key}:new ushort[]{91,(ushort)key};
+        var ev=new KeyInput[keys.Length*2];
+        for(int i=0;i<keys.Length;i++){
+            ev[i]=new KeyInput{type=1,key=keys[i],flags=i==0?1u:0u};
+            ev[ev.Length-1-i]=new KeyInput{type=1,key=keys[i],flags=i==0?3u:2u};
+        }
+        return SendInput((uint)ev.Length,ev,40)==ev.Length;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(int thread);
+    [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int count,[Out] IntPtr[] layouts);
+    [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]
+    static extern IntPtr LayoutMessage(IntPtr window,uint message,IntPtr flags,IntPtr layout,uint options,uint timeout,out IntPtr result);
+    sealed class SearchLanguage:IDisposable{
+        readonly IntPtr window,original;
+        readonly int thread,pid;
+        IntPtr applied;
+        void Switch(IntPtr layout){
+            IntPtr result;
+            LayoutMessage(window,0x50,IntPtr.Zero,layout,2,300,out result);
+            for(int i=0;i<15&&GetKeyboardLayout(thread)!=layout;i++)Thread.Sleep(20);
+        }
+        public SearchLanguage(IntPtr h){
+            window=h;
+            thread=GetWindowThreadProcessId(h,out pid);
+            original=GetKeyboardLayout(thread);
+            if(original==IntPtr.Zero||(original.ToInt64()&65535)==0x804)return;
+            var layouts=new IntPtr[64];
+            int count=GetKeyboardLayoutList(layouts.Length,layouts);
+            for(int i=0;i<count;i++){
+                if((layouts[i].ToInt64()&65535)!=0x804)continue;
+                if(!IsOwner(h,"SearchHost","SearchApp"))return;
+                applied=layouts[i];Switch(applied);
+                SearchReport("Chinese layout="+(GetKeyboardLayout(thread)==applied));
+                break;
+            }
+        }
+        public void Dispose(){
+            int id;
+            if(applied!=IntPtr.Zero&&GetWindowThreadProcessId(window,out id)==thread&&id==pid&&GetKeyboardLayout(thread)==applied){
+                Switch(original);SearchReport("layout restored="+(GetKeyboardLayout(thread)==original));
+            }
+        }
+    }
+    static int SearchVoice(IntPtr h,ManualResetEvent released){
+        if(!IsOwner(h,"SearchHost","SearchApp"))return 2;
+        SearchReport("requested");
+        var edit=ById(A.FromHandle(h),"SearchTextBox");
+        if(edit==null||edit.Current.IsPassword||!edit.Current.IsEnabled||GetForegroundWindow()!=h)return 53;
+        if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(65);}
+        if(!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h)return 53;
+        object val;
+        var value=edit.TryGetCurrentPattern(ValuePattern.Pattern,out val)?(ValuePattern)val:null;
+        var initial=value==null?null:value.Current.Value;
+        using(var stream=new AudioBridge(released)){
+            int rc=stream.Open();
+            if(rc!=0){SearchReport("bridge "+rc);return rc;}
+            SearchReport("bridge ready, released="+released.WaitOne(0)+" foreground="+(GetForegroundWindow()==h));
+            if(released.WaitOne(0)||GetForegroundWindow()!=h)return 2;
+            using(var language=new SearchLanguage(h))
+            {
+                edit=ById(A.FromHandle(h),"SearchTextBox");
+                if(edit==null||GetForegroundWindow()!=h)return 53;
+                if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(80);}
+                SearchReport("edit focused="+edit.Current.HasKeyboardFocus);
+                if(!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h)return 53;
+                if(!Chord(72,false))return 53;
+                SearchReport("focus OK, Win+H");
+                var t=Stopwatch.StartNew();
+                while(t.ElapsedMilliseconds<1300&&GetForegroundWindow()==h)Thread.Sleep(45);
+                if(GetForegroundWindow()!=h)return 2;
+                stream.Invoked();stream.StartCue();
+                bool changed=false;
+                while(!released.WaitOne(60)){
+                    if(GetForegroundWindow()!=h||t.ElapsedMilliseconds>=60000)return 9;
+                    if(value!=null)changed|=initial!=value.Current.Value;
+                }
+                if(!stream.Drain())return 12;
+                for(int n=0;n<12&&!changed&&value!=null&&GetForegroundWindow()==h;n++){
+                    Thread.Sleep(85);changed=initial!=value.Current.Value;
+                }
+                stream.Stopped();
+                SearchReport("changed="+changed+" valueSupported="+(value!=null));
+                if(!changed&&value!=null)return 55;
+                return 14;
+            }
+        }
+    }
     static bool Match(string n,bool stop){
         string label=(n??"").Trim().ToLowerInvariant();
         return stop ? label=="停止听写"||label=="stop dictation"||label=="stop dictating" :
           label=="听写"||label=="dictate"||label=="start dictation";
     }
     static bool Submit(string n,bool panel){
-        return n=="发送"||n=="Send"||n=="Send message"||n=="发送消息"||(!panel&&(n=="引导"||n=="Steer"));
+        return (panel&&(n=="下一步"||n=="下一题"||n=="Next"))||n=="发送"||n=="Send"||n=="Send message"||n=="发送消息"||(!panel&&(n=="引导"||n=="Steer"));
     }
     static bool ThreadRow(string c){
         return c.Contains("sidebar-item")&&c.Contains("app-action-sidebar-thread-selected")&&!c.Contains("folder-row");
@@ -334,7 +459,7 @@ partial class MiVoice {
                 }
             }
         }
-        var names=new[]{"听写","Dictate","Start dictation","跳过","Skip","发送","Send","Send message","发送消息","引导","Steer"};
+        var names=new[]{"听写","Dictate","Start dictation","跳过","Skip","下一步","下一题","Next","发送","Send","Send message","发送消息","引导","Steer"};
         var props=Array.ConvertAll(names,n=>(Condition)new PropertyCondition(A.NameProperty,n));
         var q=new AndCondition(new PropertyCondition(A.ControlTypeProperty,ControlType.Button),new OrCondition(props));
         var list=new System.Collections.Generic.List<A>();
@@ -404,26 +529,30 @@ partial class MiVoice {
         if(!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h||(repeat&&released.WaitOne(0)))return false;
         return SendInput(2,new[]{new KeyInput{type=1,key=8},new KeyInput{type=1,key=8,flags=2}},40)==2;
     }
-    static int EraseDraft(A root,IntPtr h,bool panel){
+    static int EraseDraft(A root,IntPtr h,bool panel,bool focusedOnly){
         var clock=Stopwatch.StartNew();
         var reader=new Thread(()=>{try{Console.OpenStandardInput().ReadByte();}catch{}finally{released.Set();}});
         reader.IsBackground=true;reader.Start();
-        var expected=System.IO.File.ReadAllLines(VoicePath(h));
-        var active=ActiveConversation(root);
-        if(expected.Length!=2||expected[0]==""||expected[1]==""||active==null||ChatKey(active)!=expected[0])return 4;
-        popup=panel;
-        A send;var mic=Find(root,true,out send);
-        if(mic==null||send==null||!send.Current.IsEnabled)return 8;
+        A send;var mic=Find(root,false,out send);
         var edit=Editor(root,mic);object obj;
-        if(edit==null||RowId(edit)!=expected[1]||!edit.TryGetCurrentPattern(ValuePattern.Pattern,out obj))return 8;
-        var value=(ValuePattern)obj;
-        if(value.Current.IsReadOnly||ChatKey(active)!=expected[0]||GetForegroundWindow()!=h)return 4;
-        if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(35);}
+        if(edit==null||edit.Current.IsPassword||GetForegroundWindow()!=h)return 8;
+        string id=RowId(edit);
+        bool focused=edit.Current.HasKeyboardFocus && RowId(A.FocusedElement)==id;
+        // Only a verified dictation target can regain focus. A manual draft must already be focused.
+        if(!focused){
+            if(focusedOnly||popup!=panel||!System.IO.File.Exists(VoicePath(h)))return 4;
+            var expected=System.IO.File.ReadAllLines(VoicePath(h));
+            if(expected.Length!=2||expected[0]==""||expected[1]!=id||Conversation(root)!=expected[0]||GetForegroundWindow()!=h)return 4;
+            edit.SetFocus();Thread.Sleep(35);
+        }
+        if(!edit.Current.HasKeyboardFocus||RowId(A.FocusedElement)!=id||GetForegroundWindow()!=h)return 4;
+        var value=edit.TryGetCurrentPattern(ValuePattern.Pattern,out obj)?(ValuePattern)obj:null;
+        if(value!=null&&value.Current.IsReadOnly)return 4;
         if(!Backspace(edit,h,false))return 8;
         if(released.WaitOne((int)Math.Max(0,340-clock.ElapsedMilliseconds)))return 0;
         while(clock.ElapsedMilliseconds<10000&&GetForegroundWindow()==h&&!released.WaitOne(0)){
             long started=clock.ElapsedMilliseconds;
-            if(ChatKey(active)!=expected[0]||!edit.Current.HasKeyboardFocus||value.Current.Value.Length==0||!Backspace(edit,h,true))break;
+            if(!edit.Current.HasKeyboardFocus||RowId(A.FocusedElement)!=id||(value!=null&&value.Current.Value.Length==0)||!Backspace(edit,h,true))break;
             int period=started<1000?55:35;
             // Never queue missed repeats. Wake immediately on key release.
             if(released.WaitOne((int)Math.Max(1,started+period-clock.ElapsedMilliseconds)))break;
@@ -591,7 +720,7 @@ partial class MiVoice {
         if(prior.Length!=2||prior[0]!=expected)return 4;
         var editor=Editor(root,mic);
         if(editor==null||prior[1]==""||RowId(editor)!=prior[1])return 4;
-        if(timer.ElapsedMilliseconds>=5000||!send.Current.IsEnabled||!Submit(send.Current.Name,popup))return 8;
+        if(timer.ElapsedMilliseconds>=5000||!send.Current.IsEnabled||!Submit(send.Current.Name,popup)||GetForegroundWindow()!=h)return 8;
         ((InvokePattern)action).Invoke();return 0;
     }
     [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -713,7 +842,7 @@ partial class MiVoice {
         if(args.Length==1&&args[0]=="--recover"){int rc=CaptureLease.Guard(0);AudioBridge.CheckCable();return rc;}
         if(args.Length==1&&(args[0]=="--bridge-test"||args[0]=="--guard-test"))
             using(var test=new AudioBridge(released))return test.Test(args[0]=="--guard-test");
-        if(args.Length==1&&args[0]=="--test")return RetryChecks()&&CloseChecks()&&TitleControl("conversation-header-control text-conversation-title")&&!TitleControl("conversation-header-control")&&!TitleControl("absolute inset-0 cursor-interaction")&&Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)?0:1;
+        if(args.Length==1&&args[0]=="--test")return RetryChecks()&&CloseChecks()&&TitleControl("conversation-header-control text-conversation-title")&&!TitleControl("conversation-header-control")&&!TitleControl("absolute inset-0 cursor-interaction")&&Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)&&Submit("下一步",true)&&Submit("Next",true)&&!Submit("下一步",false)&&!Submit("Next",false)?0:1;
         try{
             if(args.Length==1&&args[0]=="--test-playback"){
                 var q=new QuietPlayback();int old=q.Muted();float level=q.Level();
@@ -730,6 +859,12 @@ partial class MiVoice {
             if(args.Length==7&&args[1]=="--ring"){
                 if(ReadMark(h)!=args[2]||GetForegroundWindow()!=h)return 14;
                 System.Windows.Forms.Application.Run(new Ring(h,args[2],new System.Drawing.Rectangle(int.Parse(args[3]),int.Parse(args[4]),int.Parse(args[5]),int.Parse(args[6]))));return 0;
+            }
+            if(args.Length==2&&(args[1]=="--start-all"||args[1]=="--start-pinned"))
+                return FocusGroup(h,args[1]=="--start-all");
+            if(args.Length==2&&args[1]=="--search-voice"){
+                try{int code=SearchVoice(h,released);SearchReport("exit="+code);return code;}
+                catch(Exception ex){SearchReport("exception="+ex.GetType().Name);return 6;}
             }
             if(args.Length==2&&args[1]=="--stream"){
                 int pid;GetWindowThreadProcessId(h,out pid);
@@ -757,12 +892,12 @@ partial class MiVoice {
             if(args.Length!=2)return 2;
             if(args[1]!="--remote")root=A.FromHandle(h);
             if(args[1]=="--rows"||args[1]=="--prev"||args[1]=="--next"||args[1]=="--toggle")return Navigate(root,h,args[1]);
-            if(args[1]=="--dismiss-only"||args[1]=="--erase"||args[1]=="--erase-panel"){
+            if(args[1]=="--focused-erase"||args[1]=="--dismiss-only"||args[1]=="--erase"||args[1]=="--erase-panel"){
                 if(GetForegroundWindow()!=h)return 2;
                 int dismissed=DismissFailedRecording(root,h);
                 if(dismissed!=0)return dismissed;
                 if(args[1]=="--dismiss-only")return 4;
-                return EraseDraft(root,h,args[1]=="--erase-panel");
+                return EraseDraft(root,h,args[1]=="--erase-panel",args[1]=="--focused-erase");
             }
             if(args[1]=="--focus-editor"){
                 for(int n=0;n<6&&GetForegroundWindow()==h;n++){

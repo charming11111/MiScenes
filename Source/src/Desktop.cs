@@ -61,7 +61,7 @@ internal partial class FlowWindow {
         return 0;
     }
     static int Desktop(IntPtr h,string[] labels,int mask=1,bool grid=false){
-        int result=0,sel=0;bool nav=false,commands=false;
+        int result=0,sel=grid?4:0,page=0,pending=-1;var held=new Stopwatch();bool nav=false,commands=false;
         var original=labels;var phrases=LocalVoice.Read("commands.txt").Take(9).ToArray();
         string target="";bool codex=grid&&MiVoice.IsChatWindow(h);
         Item selected=null;var origin=Cursor.Position;
@@ -77,26 +77,43 @@ internal partial class FlowWindow {
             win.Paint+=(s,e)=>{
                 if(nav){using(var pen=new Pen(blue,4))e.Graphics.DrawRectangle(pen,2,2,win.Width-5,win.Height-5);return;}
                 var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
-                TextRenderer.DrawText(e.Graphics,commands?"常用指令    ·    只插入草稿":"MiScenes    ·    快捷操作",win.Font,new Rectangle(0,5,540,40),Color.White,flags);
+                TextRenderer.DrawText(e.Graphics,grid?((commands?"常用指令 · 插入草稿":page==0?"快捷操作":page==1?"窗口与系统":"模式与应用")+"    "+(page+1)+" / 3    ·    "+Environment.GetEnvironmentVariable("MI_DESK_MODE")):"快捷操作",win.Font,new Rectangle(0,5,540,40),Color.White,flags);
                 for(int i=0;i<labels.Length;i++){
                     var r=new Rectangle(18+(i%3)*170,50+(i/3)*70,162,62);
                     using(var brush=new SolidBrush(i==sel?blue:light))e.Graphics.FillRectangle(brush,r);
                     TextRenderer.DrawText(e.Graphics,labels[i],win.Font,r,Color.White,flags);
                 }
-                TextRenderer.DrawText(e.Graphics,codex?"方向键选择    OK 确认    菜单切换指令    返回退出":"方向键选择     OK 确认     返回退出",win.Font,new Rectangle(0,257,540,37),Color.LightSteelBlue,flags);
+                TextRenderer.DrawText(e.Graphics,grid?"长按左右或音量键翻页    OK 确认    返回退出":"方向键选择     OK 确认     返回退出",win.Font,new Rectangle(0,257,540,37),Color.LightSteelBlue,flags);
+            };
+            Action<int> turn=delta=>{
+                page=(page+delta+3)%3;pending=-1;sel=4;
+                commands=codex&&page==1;
+                if(commands)target=MiVoice.SafeContext(h);
+                labels=page==0?original:page==2?
+                    new[]{"智能模式","全局模式","关闭 · 固定","显示桌面","文件管理器","上一窗口","系统搜索","系统设置","打开 MiScenes"}:
+                    new[]{"贴靠左侧","最大化","贴靠右侧","上个桌面","任务视图","下个桌面","快速设置","通知中心","剪贴板"};
+                if(commands){
+                    labels=Enumerable.Range(0,9).Select(i=>i<phrases.Length?phrases[i]:"未设置").ToArray();
+                    sel=Math.Max(0,Math.Min(4,phrases.Length-1));
+                }
+                win.Invalidate();
             };
             var last=Stopwatch.StartNew();var refresh=Stopwatch.StartNew();
             timer.Tick+=(s,e)=>{
                 if(GetForegroundWindow()!=h||last.ElapsedMilliseconds>45000){win.Close();return;}
                 int k;if(!queue.TryDequeue(out k))k=-1;
                 if(k>=0)last.Restart();
-                if(k==8&&codex&&!nav){
-                    commands=!commands;sel=0;
-                    if(commands){
-                        target=MiVoice.SafeContext(h);
-                        labels=phrases.Length>0?phrases:new[]{"请先添加指令"};
-                    }else labels=original;
-                    win.Invalidate();return;
+                if(grid&&!nav){
+                    if(k==8||k==9||k==10){turn(k==9?-1:1);return;}
+                    if(k==2||k==3){pending=k;held.Restart();return;}
+                    if(k==130||k==131){
+                        if(k-128!=pending)return;
+                        k=pending;pending=-1;
+                        if(held.ElapsedMilliseconds>=360||(k==2&&sel%3==0)||(k==3&&sel%3==2)){turn(k==2?-1:1);return;}
+                    }else if(k>=0)pending=-1;
+                    if(pending>=0&&held.ElapsedMilliseconds>=360){turn(pending==2?-1:1);return;}
+                    if(k==4&&page>0&&!commands){result=(page==1?50:60)+sel;win.Close();return;}
+                    if(k==4&&commands&&sel>=phrases.Length)return;
                 }
                 if(k==255||k==7||k==8||k==6){win.Close();return;}
                 if(!nav){

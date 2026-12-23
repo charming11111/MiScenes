@@ -24,7 +24,7 @@ internal sealed class AudioBridge : IDisposable {
         cueWorker=new Thread(()=>tones.Signal(true)){IsBackground=true};
         cueWorker.Start();
         // The remote is already streaming to PCM memory. Keep the loud attack outside the communications session.
-        cueWorker.Join(645);
+        cueWorker.Join(815);
     }
     public void StartCue(){
         if(cueWorker!=null){

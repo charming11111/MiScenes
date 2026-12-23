@@ -149,7 +149,7 @@ pub unsafe fn update(a: &App) {
         v.speed = a.pointer.speed;
         v.overview = a.overview;
         v.online = a.direct || !a.dev.is_empty();
-        v.exe = if a.ctx.window == 0 { String::new() } else { a.last_app.clone() };
+        v.exe = if a.ctx.window == 0 { String::new() } else { a.ctx.exe.clone() };
         v.blocked = a.blocked;
         v.test = a.test;
         v.guard = a.guard.is_some();
@@ -1328,7 +1328,7 @@ fn render_and_check_targets() {
             v.scene_top = 0;
         });
         render(dc);
-        assert_eq!(hit(521 + 43 * 65536), 35);
+        assert_eq!(hit(493 + 43 * 65536), 461);
         assert_eq!(hit(616 + 43 * 65536), 42);
         assert_eq!(hit(88 + 483 * 65536), 142);
         UI.with_borrow_mut(|v| v.scene_menu = Some(500));
@@ -1448,7 +1448,7 @@ fn scaled_controls() {
             (67, 405, 109),
             (844, 450, 45),
             (6, 6, 0),
-            (520, 42, 35),
+            (493, 42, 461),
         ] {
             let lp = (px(x) + 65536 * px(y)) as isize;
             if id == 45 {

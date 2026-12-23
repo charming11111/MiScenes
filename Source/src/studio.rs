@@ -74,7 +74,7 @@ impl Canvas {
         let main = if v.mouse {
             "鼠标模式"
         } else if v.blocked && v.c.auto {
-            "通用控制"
+            match v.exe.as_str(){"searchhost.exe"|"searchapp.exe"=>"Windows 搜索","startmenuexperiencehost.exe"=>"开始菜单",_=>"未匹配"}
         } else {
             &v.c.scenes[sel].name
         };
@@ -93,7 +93,7 @@ impl Canvas {
             "已固定场景".into()
         } else if v.blocked {
             "未匹配应用".into()
-        } else if v.exe.is_empty() {
+        } else if v.c.uniform { "统一使用通用控制".into() } else if v.exe.is_empty() {
             "智能模式 · 编辑中".into()
         } else {
             format!("自动匹配  ·  {}", v.exe.trim_end_matches(".exe"))
@@ -105,16 +105,14 @@ impl Canvas {
         };
         self.rect([235, 53, 8, 8], 4, dot);
         self.txt(251, 42, 167, &status, 13, SOFT, false);
-        let toggle = [425, 22, 146, 40];
-        v.hits.push((35, toggle));
-        self.rect(toggle, 11, if v.hover == 35 { TINT } else { WHITE });
-        self.label([438, 22, 74, 40], "智能模式", 14, true, INK, false);
-        self.rect(
-            [517, 31, 41, 22],
-            11,
-            if v.c.auto { BLUE } else { 0x65728a },
-        );
-        self.rect([if v.c.auto { 539 } else { 520 }, 34, 16, 16], 8, 0xfefefe);
+        self.rect([414,22,159,40],11,WHITE);
+        let mode=if !v.c.auto{462}else if v.c.uniform{461}else{35};
+        for (i,(id,name)) in [(35,"智能"),(461,"全局"),(462,"关闭")].into_iter().enumerate(){
+            let r=[417+i as i32*51,25,51,34];
+            v.hits.push((id,r));
+            self.rect(r,9,if id==mode{BLUE}else if v.hover==id{TINT}else{WHITE});
+            self.label(r,name,14,true,if id==mode{0xffffff}else{INK},true);
+        }
         self.action(
             v,
             42,

@@ -83,6 +83,8 @@ pub struct Config {
     #[serde(default)]
     pub auto: bool,
     #[serde(default)]
+    pub uniform: bool,
+    #[serde(default)]
     pub smart_ready: bool,
     #[serde(default)]
     pub calibrated: bool,
@@ -161,6 +163,7 @@ impl Default for Config {
             folder_nav: false,
             distinct_keys: false,
             auto: true,
+            uniform: false,
             smart_ready: false,
             calibrated: false,
             selected: 0,
@@ -466,7 +469,7 @@ pub fn double_ms() -> u64 {
     [300, 220, 400][TIMING.get()[0]]
 }
 pub fn gesture_hold(a: [usize; 3]) -> u64 {
-    if a[2] == 28 {
+    if a[2] == 28 || a[2] == crate::TYPE_START {
         150
     } else {
         hold_ms()

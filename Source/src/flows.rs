@@ -138,6 +138,9 @@ impl App{
         if self.guard.is_some(){return safe_keys(k)}
         let keys=self.mapped_keys(k);
         if self.c.auto&&self.blocked&&unsafe{GetForegroundWindow()}!=self.h{
+            if self.direct && self.c.universal.enabled && self.c.global[k]==[0;3] {
+                if let Some(a)=shell_hold(&self.ctx.exe,k){return a;}
+            }
             let mut fallback=if self.direct&&matches!(k,8..=10){smart::direct_fallback(k)}else{[0;3]};
             for j in 0..3{
                 if self.c.global[k][j]!=0 {fallback[j]=self.c.global[k][j];}

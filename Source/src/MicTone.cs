@@ -128,7 +128,7 @@ internal static class MicTone {
                     int sourcePeak=0;
                     for(int n=0;n<data.Length;n+=2)sourcePeak=Math.Max(sourcePeak,Math.Abs((int)BitConverter.ToInt16(data,n)));
                     Status+=" source="+sourcePeak+" master="+d.AudioEndpointVolume.MasterVolumeLevelScalar.ToString("F2");
-                    int lead=start?Math.Max(55,290-(int)warm.ElapsedMilliseconds-buffer.BufferedBytes/192):320;
+                    int lead=start?Math.Max(90,390-(int)warm.ElapsedMilliseconds-buffer.BufferedBytes/192):320;
                     var pre=Primer(lead,volume);
                     buffer.AddSamples(pre,0,pre.Length);
                     buffer.AddSamples(data,0,data.Length);

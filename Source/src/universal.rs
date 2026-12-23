@@ -50,6 +50,7 @@ fn system_kind(exe: &str, class: &str) -> Option<usize> {
         ("explorer.exe", _) | ("", _) | (_, "" | "Shell_TrayWnd" | "#32770" | "#32768") => None,
         (
             "searchhost.exe"
+            | "searchapp.exe"
             | "shellexperiencehost.exe"
             | "startmenuexperiencehost.exe"
             | "lockapp.exe"
@@ -154,6 +155,11 @@ mod tests {
         c.universal.enabled = false;
         assert_eq!(c.target(&ctx), None);
         c.universal.enabled = true;
+        c.uniform = true;
+        ctx.kind = Some(0);
+        assert_eq!(c.target(&ctx), Some(old.scenes.len()));
+        c.uniform = false;
+        ctx.kind = Some(GENERAL);
         c.scenes[0].apps.push(ctx.exe.clone());
         assert_eq!(c.target(&ctx), Some(0));
         ctx.exe = "explorer.exe".into();

@@ -14,7 +14,7 @@ impl App{
         let actions=center::layout(&self.c,&self.prefs);
         let labels=actions.iter().map(|t|t.name.clone());
         let mask=actions.iter().enumerate().filter(|(_,t)|t.id==center::NAV).fold(0usize,|m,(i,_)|m|(1<<i));
-        if let Ok(mut child)=Command::new(self.path.with_file_name("MiVoice.exe")).arg("--desk-grid").arg((h as usize).to_string()).arg(mask.to_string()).args(labels).creation_flags(0x08000000).stdin(Stdio::piped()).spawn(){
+        if let Ok(mut child)=Command::new(self.path.with_file_name("MiVoice.exe")).arg("--desk-grid").arg((h as usize).to_string()).arg(mask.to_string()).args(labels).env("MI_DESK_MODE",if self.c.uniform{"全局"}else if self.c.auto{"智能"}else{"固定"}).creation_flags(0x08000000).stdin(Stdio::piped()).spawn(){
             let input=child.stdin.take().unwrap();
             self.desk=Some(Desk{input,child,window:h as usize,actions,started:Instant::now()});
             self.g=Default::default();
@@ -23,9 +23,9 @@ impl App{
     }
     pub(super) unsafe fn desk_key(&mut self,code:u16,down:bool){
         if let Some(d)=self.desk.as_mut(){
-            if down{
-                if let Some(k)=self.c.codes.iter().position(|v|*v==code){
-                    if d.input.write_all(&[k as u8]).is_err(){self.desk.take();}
+            if let Some(k)=self.c.codes.iter().position(|v|*v==code){
+                if down || matches!(k,2|3){
+                    if d.input.write_all(&[k as u8 | if down{0}else{128}]).is_err(){self.desk.take();}
                 }
             }
         }
@@ -43,7 +43,7 @@ impl App{
                         match tile.id {
                             26=>self.pointer_mode(true),
                             x @ (18|19)=>{
-                                if self.c.auto {
+                                if self.c.uniform {self.operation_notice("全局模式 · 请先切换模式");KillTimer(self.h,WATCH);return;} else if self.c.auto {
                                     self.c.cycle(x==18);
                                     self.temporary_scene=Some(self.ctx.window);
                                     self.scene_top=scene_top(self.scene_top,self.c.scenes.len(),self.c.selected);
@@ -61,6 +61,22 @@ impl App{
                             center::NAV=>{},
                             a=>{if !send(a){self.operation_notice("操作未完成")}},
                         }
+                    }
+                    n @ 60..=62=>{
+                        self.cmd([35,461,462][(n-60) as usize],0);
+                        self.sync();
+                        self.scene_notice();
+                    }
+                    68=>self.cmd(21,0),
+                    n @ (50..=58|63..=67)=>{
+                        let keys:&[u16]=match n{
+                            50=>&[91,37],51=>&[91,38],52=>&[91,39],
+                            53=>&[17,91,37],54=>&[91,9],55=>&[17,91,39],
+                            56=>&[91,65],57=>&[91,78],58=>&[91,86],
+                            63=>&[91,68],64=>&[91,69],65=>&[18,9],
+                            66=>&[91,83],_=>&[91,73],
+                        };
+                        if !send_keys(keys,fg){self.operation_notice("操作未完成")}
                     }
                     41=>self.operation_notice("已插入指令 · 未发送"),
                     42=>self.operation_notice("请确认原对话、输入框及选中文字"),
