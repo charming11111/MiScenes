@@ -193,7 +193,8 @@ impl Canvas {
         let repeat = v.direct && matches!(k, 9 | 10) && matches!(keys, [6 | 7 | 20 | 21, 0, 0]);
         let lock = k == 11 && keys == [0; 3] && !v.prefs.disable_lock && v.direct;
         let nav=v.direct && v.c.nav_repeat(k,keys);
-        let start = if nav {nav_start(keys[0])} else if keys == [35, 0, 0] {
+        let page_hold=v.direct && v.c.page_hold(k,keys);
+        let start = if page_hold {300} else if nav {nav_start(keys[0])} else if keys == [35, 0, 0] {
             340
         } else if lock {
             crate::LOCK_MS as u64
@@ -207,7 +208,7 @@ impl Canvas {
         let hints = [
             if keys[1] != 0 {
                 "松开后判定"
-            } else if keys == [35, 0, 0] || repeat || smart::immediate(k, keys) || is_seek(keys) {
+            } else if page_hold {"松开即翻页"} else if keys == [35, 0, 0] || repeat || smart::immediate(k, keys) || is_seek(keys) {
                 "按下即触发"
             } else {
                 "松开即触发"
@@ -257,6 +258,7 @@ impl Canvas {
             let text = match (i, a) {
                 _ if policy==2=>"已禁用",
                 _ if policy==1 || v.c.global[k][i]!=0=>&custom,
+                (2,0) if page_hold=>"匀速滚动",
                 (2,0) if nav=>match keys[0]{11|12=>"连续翻页",20|21=>"连续滚动",_=>"连续移动"},
                 (2,0) if k==8 && !v.prefs.disable_desk=>"快捷面板",
                 (0,0) if k==6 && v.prefs.home_task=>"任务视图 (Win+Tab)",

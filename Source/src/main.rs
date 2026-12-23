@@ -1302,11 +1302,12 @@ impl App {
             return;
         }
 
-        if self.direct && idx<2 && self.ctx.exe=="notepad.exe" && self.ctx.window==fg as usize
-            && self.c.scenes[self.c.selected].kind==Some(universal::GENERAL)
-            && self.c.global[idx]==[0;3] && self.effective(idx)==[2+idx,0,0] && a==2+idx
-            && self.c.scenes[self.c.selected].policy[idx][0]==0 {
-            if !runtime::scroll_notepad(fg,idx==1){self.g[idx]=Default::default();}
+        if self.direct && self.notepad_page(idx,self.effective(idx)) && self.ctx.window==fg as usize
+            && (a==2+idx || a==11+idx) {
+            let page=a==11+idx;
+            for _ in 0..if page {1} else {2} {
+                if !runtime::scroll_notepad(fg,idx==1,page) { self.g[idx]=Default::default(); break; }
+            }
             return;
         }
         if self.direct
@@ -1639,6 +1640,18 @@ impl App {
         };
         self.edge(code, k.Flags & 1 == 0, k.MakeCode);
     }
+    fn notepad_page(&self,k:usize,keys:[usize;3])->bool {
+        k<2 && self.ctx.exe=="notepad.exe" && self.c.global[k]==[0;3]
+            && (self.c.page_hold(k,keys) || (self.c.scenes[self.c.selected].kind==Some(universal::GENERAL)
+                && keys==[2+k,0,0] && self.c.scenes[self.c.selected].policy[k]==[0;3]))
+    }
+    fn navigation(&mut self,k:usize,keys:[usize;3],t:u64,edge:Option<bool>)->Option<usize>{
+        if self.c.page_hold(k,keys) || self.notepad_page(k,keys) {
+            self.g[k].page_input(t,edge,k)
+        } else {
+            self.g[k].nav_input(t,edge,keys[0])
+        }
+    }
     unsafe fn edge(&mut self, code: u16, down: bool, scan: u16) {
         if down || self.c.codes[..2].contains(&code) {
             self.chat_scroll = None;
@@ -1889,7 +1902,7 @@ impl App {
         }
         if self.direct && self.guard.is_none() && !self.blocked && self.c.nav_repeat(idx,a) {
             let now=self.clock.elapsed().as_millis() as u64;
-            if let Some(action)=self.g[idx].nav_input(now,Some(down),a[0]){self.act(action,idx);}
+            if let Some(action)=self.navigation(idx,a,now,Some(down)){self.act(action,idx);}
             if down{SetTimer(self.h,PULSE,25,None);}
             return;
         }
@@ -2022,7 +2035,7 @@ impl App {
             let keys=self.effective(i);
             if self.direct && self.guard.is_none() && !self.blocked && self.c.nav_repeat(i,keys){
                 if !self.pressed.contains(&self.c.codes[i]){self.g[i]=Default::default();continue;}
-                if let Some(action)=self.g[i].nav_input(t,None,keys[0]){self.act(action,i);}
+                if let Some(action)=self.navigation(i,keys,t,None){self.act(action,i);}
                 continue;
             }
             if let Some(a) = self.g[i].input(

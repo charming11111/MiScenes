@@ -274,6 +274,10 @@ pub fn repeat_wheel(a:[usize;3])->bool {
     matches!(a,[20,0,20]|[21,0,21])
 }
 impl Config {
+    pub fn page_hold(&self,k:usize,keys:[usize;3])->bool {
+        k<2 && matches!(self.scenes[self.selected].kind,Some(2|7))
+            && keys==[11+k,0,0] && self.nav_repeat(k,keys)
+    }
     pub fn nav_repeat(&self,k:usize,keys:[usize;3])->bool{
         if k>=4 || !matches!(keys,[2..=5|11|12|20|21,0,0]) {return false;}
         let scene=&self.scenes[self.selected];
@@ -286,6 +290,27 @@ impl Config {
     }
 }
 impl Gesture {
+    pub fn page_input(&mut self,t:u64,edge:Option<bool>,k:usize)->Option<usize> {
+        match edge {
+            Some(true) if self.down.is_none() => {
+                self.down=Some(t);
+                self.repeat_at=Some(t+300);
+            }
+            Some(false) => {
+                let tap=self.down.is_some_and(|d|t.saturating_sub(d)<1000) && !self.held;
+                *self=Self::default();
+                return tap.then_some(11+k);
+            }
+            None if self.repeat_at.is_some_and(|at|t>=at) => {
+                if t.saturating_sub(self.down?)>=15000 {*self=Self::default();return None;}
+                self.held=true;
+                self.repeat_at=Some(t+repeat_ms(65));
+                return Some(2+k);
+            }
+            _=>{}
+        }
+        None
+    }
     pub fn nav_input(&mut self,t:u64,edge:Option<bool>,action:usize)->Option<usize>{
         match edge{
             Some(false)=>*self=Self::default(),
@@ -297,6 +322,7 @@ impl Gesture {
             None if self.repeat_at.is_some_and(|at| t>=at)=>{
                 let elapsed=t.saturating_sub(self.down?);
                 if elapsed>=15000{*self=Self::default();return None;}
+                self.held=true;
                 let gap=match action{11|12=>370,20|21=>115,_ if elapsed<700=>105,_=>75};
                 self.repeat_at=Some(t+repeat_ms(gap));
                 return Some(action);
@@ -430,6 +456,24 @@ impl Gesture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn page_or_scroll() {
+        for k in 0..2 {
+            let mut g=Gesture::default();
+            assert_eq!(g.page_input(0,Some(true),k),None);
+            assert_eq!(g.page_input(230,Some(false),k),Some(11+k));
+            assert_eq!(g.page_input(500,Some(true),k),None);
+            assert_eq!(g.page_input(799,None,k),None);
+            assert_eq!(g.page_input(800,None,k),Some(2+k));
+            assert_eq!(g.page_input(840,None,k),None);
+            assert_eq!(g.page_input(920,None,k),Some(2+k));
+            assert_eq!(g.page_input(950,Some(false),k),None);
+            assert_eq!(g.page_input(1500,None,k),None);
+            assert_eq!(g.page_input(1600,Some(false),k),None);
+            assert_eq!(g.page_input(2000,Some(true),k),None);
+            assert_eq!(g.page_input(2300,Some(false),k),Some(11+k));
+        }
+    }
     #[test]
     fn navigation_repeat_matrix() {
         let mut c=Config::default();

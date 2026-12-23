@@ -73,7 +73,7 @@ impl Drop for Watch {
     }
 }
 // Scroll the document viewport without moving the caret or replacing a selection.
-pub unsafe fn scroll_notepad(fg:HWND,down:bool)->bool{
+pub unsafe fn scroll_notepad(fg:HWND,down:bool,page:bool)->bool{
     let mut info:GUITHREADINFO=zeroed();
     info.cbSize=size_of::<GUITHREADINFO>() as u32;
     let tid=GetWindowThreadProcessId(fg,nil());
@@ -84,7 +84,7 @@ pub unsafe fn scroll_notepad(fg:HWND,down:bool)->bool{
     let n=GetClassNameW(edit,buf.as_mut_ptr(),96);
     let class=String::from_utf16_lossy(&buf[..n.max(0) as usize]).to_ascii_lowercase();
     if !(class.starts_with("richedit") || (class=="edit" && GetWindowLongW(edit,GWL_STYLE)&4!=0)){return false;}
-    GetForegroundWindow()==fg && PostMessageW(edit,WM_VSCROLL,usize::from(down),0)!=0
+    GetForegroundWindow()==fg && PostMessageW(edit,WM_VSCROLL,usize::from(down)+2*usize::from(page),0)!=0
 }
 pub unsafe fn editing(fg: HWND) -> bool {
     let mut info: GUITHREADINFO = zeroed();

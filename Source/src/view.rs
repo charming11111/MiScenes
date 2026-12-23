@@ -1087,6 +1087,8 @@ impl Canvas {
                         && actions == [0; 3]
                     {
                         "静音 / 恢复"
+                    } else if j==2 && v.direct && v.c.page_hold(k,actions) {
+                        "匀速滚动"
                     } else if j==2 && v.direct && v.c.nav_repeat(k,actions) {
                         match actions[0]{11|12=>"连续翻页",20|21=>"连续滚动",_=>"连续移动"}
                     } else if j == 2 && actions == [35, 0, 0] {
