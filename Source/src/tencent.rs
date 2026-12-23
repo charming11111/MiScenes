@@ -75,6 +75,9 @@ unsafe fn player(h: HWND) -> bool {
     {
         return false;
     }
+    !player_home(h).is_null()
+}
+unsafe fn player_home(h: HWND) -> HWND {
     let mut pid = 0;
     GetWindowThreadProcessId(h, &mut pid);
     let mut w = GetTopWindow(nil());
@@ -85,11 +88,11 @@ unsafe fn player(h: HWND) -> bool {
         let mut other = 0;
         GetWindowThreadProcessId(w, &mut other);
         if other == pid && home(w) {
-            return true;
+            return w;
         }
         w = GetWindow(w, GW_HWNDNEXT);
     }
-    false
+    nil()
 }
 unsafe fn owns(h: HWND, p: POINT) -> bool {
     let root = GetAncestor(WindowFromPoint(p), GA_ROOT);
@@ -162,8 +165,30 @@ pub(super) unsafe fn fullscreen(h: HWND) -> bool {
 }
 // The application's own close control stops its renderer and hides the player.
 // Sending WM_CLOSE destroys the player and can leave TMPThumbHD playing.
-unsafe fn close_player(h: HWND) {
-    let h = activate_playback(h);
+unsafe fn close_player(surface: HWND) {
+    let h = activate_playback(surface);
+    if h != surface {
+        // As for fullscreen, wait off the input thread for the surface handoff.
+        let (parent, child) = (h as usize, surface as usize);
+        std::thread::spawn(move || unsafe {
+            for _ in 0..12 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                let fg = GetForegroundWindow();
+                if fg == parent as HWND {
+                    std::thread::sleep(std::time::Duration::from_millis(65));
+                    close_active_player(fg);
+                    break;
+                }
+                if fg != child as HWND {
+                    break;
+                }
+            }
+        });
+    } else {
+        close_active_player(h);
+    }
+}
+unsafe fn close_active_player(h: HWND) {
     if !player(h) || GetForegroundWindow() != h {
         return;
     }
@@ -183,6 +208,7 @@ unsafe fn close_player(h: HWND) {
         }
         let mut moved = None;
         let mut signaled = false;
+        let mut clicked = false;
         for attempt in 0..20 {
             let mut r: RECT = zeroed();
             let mut cur: POINT = zeroed();
@@ -212,6 +238,7 @@ unsafe fn close_player(h: HWND) {
                     PostMessageW(h, WM_MOUSEMOVE, 0, pos);
                     PostMessageW(h, WM_LBUTTONDOWN, 1, pos);
                     PostMessageW(h, WM_LBUTTONUP, 0, pos);
+                    clicked = true;
                     std::thread::sleep(std::time::Duration::from_millis(85));
                     if GetForegroundWindow() == h
                         && IsWindowVisible(h) != 0
@@ -257,6 +284,29 @@ unsafe fn close_player(h: HWND) {
             let mut cur: POINT = zeroed();
             if GetCursorPos(&mut cur) != 0 && cur.x == p.x && cur.y == p.y {
                 SetCursorPos(old.x, old.y);
+            }
+        }
+        if clicked {
+            // QQLive can hide the renderer while leaving it foreground indefinitely.
+            // Only repair that stale focus, never override a switch to another app.
+            for _ in 0..20 {
+                let fg = GetForegroundWindow();
+                if fg != h && (fg.is_null() || GetWindow(fg, GW_OWNER) != h || !evo(fg)) {
+                    break;
+                }
+                if IsWindowVisible(h) == 0 {
+                    let main = player_home(h);
+                    if main.is_null() || IsWindowVisible(main) == 0 || IsIconic(main) != 0
+                        || IsWindowEnabled(main) == 0 || GetForegroundWindow() != fg
+                    {
+                        break;
+                    }
+                    SetForegroundWindow(main);
+                    if GetForegroundWindow() == main {
+                        break;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(24));
             }
         }
     });
