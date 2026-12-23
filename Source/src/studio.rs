@@ -192,7 +192,8 @@ impl Canvas {
         let keys = v.c.mapped(k);
         let repeat = v.direct && matches!(k, 9 | 10) && matches!(keys, [6 | 7 | 20 | 21, 0, 0]);
         let lock = k == 11 && keys == [0; 3] && !v.prefs.disable_lock && v.direct;
-        let start = if keys == [35, 0, 0] {
+        let nav=v.direct && v.c.nav_repeat(k,keys);
+        let start = if nav {nav_start(keys[0])} else if keys == [35, 0, 0] {
             340
         } else if lock {
             crate::LOCK_MS as u64
@@ -256,7 +257,7 @@ impl Canvas {
             let text = match (i, a) {
                 _ if policy==2=>"已禁用",
                 _ if policy==1 || v.c.global[k][i]!=0=>&custom,
-                (2,0) if v.c.system_scene() && k<4 && matches!(keys,[2..=5,0,0])=>"连续移动",
+                (2,0) if nav=>match keys[0]{11|12=>"连续翻页",20|21=>"连续滚动",_=>"连续移动"},
                 (2,0) if k==8 && !v.prefs.disable_desk=>"快捷面板",
                 (0,0) if k==6 && v.prefs.home_task=>"任务视图 (Win+Tab)",
                 (0,0) if k==6 && v.prefs.home_codex=>"唤起 Codex",

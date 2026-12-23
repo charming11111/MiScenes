@@ -1302,6 +1302,13 @@ impl App {
             return;
         }
 
+        if self.direct && idx<2 && self.ctx.exe=="notepad.exe" && self.ctx.window==fg as usize
+            && self.c.scenes[self.c.selected].kind==Some(universal::GENERAL)
+            && self.c.global[idx]==[0;3] && self.effective(idx)==[2+idx,0,0] && a==2+idx
+            && self.c.scenes[self.c.selected].policy[idx][0]==0 {
+            if !runtime::scroll_notepad(fg,idx==1){self.g[idx]=Default::default();}
+            return;
+        }
         if self.direct
             && self.c.auto
             && !self.prefs.allow_edit
@@ -1880,7 +1887,13 @@ impl App {
             }
             return;
         }
-        if self.direct && self.guard.is_none() && smart::immediate(idx, a) && !(self.c.system_scene() && matches!(a,[2..=5,0,0])) {
+        if self.direct && self.guard.is_none() && !self.blocked && self.c.nav_repeat(idx,a) {
+            let now=self.clock.elapsed().as_millis() as u64;
+            if let Some(action)=self.g[idx].nav_input(now,Some(down),a[0]){self.act(action,idx);}
+            if down{SetTimer(self.h,PULSE,25,None);}
+            return;
+        }
+        if self.direct && self.guard.is_none() && smart::immediate(idx, a) {
             if down {
                 self.act(a[0], idx);
             }
@@ -2007,6 +2020,11 @@ impl App {
                 continue;
             }
             let keys=self.effective(i);
+            if self.direct && self.guard.is_none() && !self.blocked && self.c.nav_repeat(i,keys){
+                if !self.pressed.contains(&self.c.codes[i]){self.g[i]=Default::default();continue;}
+                if let Some(action)=self.g[i].nav_input(t,None,keys[0]){self.act(action,i);}
+                continue;
+            }
             if let Some(a) = self.g[i].input(
                 t,None,keys,
                 self.direct && matches!(i, 9 | 10),

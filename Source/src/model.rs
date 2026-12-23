@@ -269,10 +269,42 @@ pub struct Gesture {
     held: bool,
     repeat_at: Option<u64>,
 }
+pub fn nav_start(action:usize)->u64{match action{11|12=>450,20|21=>380,_=>300}}
 pub fn repeat_wheel(a:[usize;3])->bool {
     matches!(a,[20,0,20]|[21,0,21])
 }
+impl Config {
+    pub fn nav_repeat(&self,k:usize,keys:[usize;3])->bool{
+        if k>=4 || !matches!(keys,[2..=5|11|12|20|21,0,0]) {return false;}
+        let scene=&self.scenes[self.selected];
+        if scene.policy[k][2]!=0{return false;}
+        match scene.kind{
+            Some(0|1|3|4|6|8|9)=>false,
+            Some(5)=>matches!(keys[0],2|3),
+            _=>true,
+        }
+    }
+}
 impl Gesture {
+    pub fn nav_input(&mut self,t:u64,edge:Option<bool>,action:usize)->Option<usize>{
+        match edge{
+            Some(false)=>*self=Self::default(),
+            Some(true) if self.down.is_none()=>{
+                self.down=Some(t);
+                self.repeat_at=Some(t+nav_start(action));
+                return Some(action);
+            }
+            None if self.repeat_at.is_some_and(|at| t>=at)=>{
+                let elapsed=t.saturating_sub(self.down?);
+                if elapsed>=15000{*self=Self::default();return None;}
+                let gap=match action{11|12=>370,20|21=>115,_ if elapsed<700=>105,_=>75};
+                self.repeat_at=Some(t+repeat_ms(gap));
+                return Some(action);
+            }
+            _=>{}
+        }
+        None
+    }
     pub fn input(
         &mut self,
         t: u64,
@@ -398,6 +430,37 @@ impl Gesture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_repeat_matrix() {
+        let mut c=Config::default();
+        c.selected=0;
+        for (kind,key,expected) in [(2,11,true),(7,12,true),(10,2,true),(11,3,true),(12,5,true),(0,21,false),(6,12,false),(8,4,false),(9,2,false)] {
+            c.scenes[0].kind=Some(kind);
+            assert_eq!(c.nav_repeat(1,[key,0,0]),expected);
+        }
+        c.scenes[0].kind=Some(2);
+        for keys in [[11,0,3],[11,3,0],[16,0,0]] {assert!(!c.nav_repeat(1,keys));}
+        for p in [1,2] {
+            c.scenes[0].policy[1][2]=p;
+            assert!(!c.nav_repeat(1,[11,0,0]));
+        }
+    }
+    #[test]
+    fn navigation_release_and_timeout() {
+        for key in [2,3,4,5,11,12,20,21] {
+            let mut g=Gesture::default();
+            let first=nav_start(key);
+            assert_eq!(g.nav_input(0,Some(true),key),Some(key));
+            assert_eq!(g.nav_input(1,Some(true),key),None);
+            assert_eq!(g.nav_input(first-1,None,key),None);
+            assert_eq!(g.nav_input(first,None,key),Some(key));
+            assert_eq!(g.nav_input(first+1,Some(false),key),None);
+            assert_eq!(g.nav_input(2000,None,key),None);
+            assert_eq!(g.nav_input(3000,Some(true),key),Some(key));
+            assert_eq!(g.nav_input(18000,None,key),None);
+            assert!(g.down.is_none());
+        }
+    }
     #[test]
     fn clicks() {
         let a = [8, 19, 18];
