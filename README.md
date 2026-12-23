@@ -1,8 +1,8 @@
-# MiScenes · 0.11 Beta 2
+# MiScenes · 0.11 Beta 3
 
-**0.11 Beta 2 测试版** · 新增智能、全局和固定场景三种模式，以及五页可自定义九宫格。支持桌面、开始菜单、文件管理器和 Windows 搜索听写。修复 Codex 收音期间刷新界面可能导致短按发送失效的问题。
+**0.11 Beta 3 测试版** · 网页和文档阅读时，短按方向上、下翻一页，长按约 300 毫秒开始匀速滚动，松手即停。记事本正文也支持这套操作。文件资源管理器中长按方向键可连续移动选择。
 
-**0.11 Beta 2** · Choose automatic, global or fixed controls. Customize 45 shortcuts across five pages. Navigate Start and File Explorer, dictate into Windows Search and use push-to-talk in Codex. A UI refresh during dictation no longer clears the active recording window.
+**0.11 Beta 3** · Tap Up or Down to turn a page, or hold for about 300 ms to scroll steadily in webpages, documents and Notepad. Release to stop. Hold a direction to move through items in File Explorer.
 
 [历史版本 / All releases](https://github.com/charming11111/MiScenes/releases)
 
@@ -25,10 +25,10 @@ Voice cues play through the default speakers. Keep CABLE Input and CABLE Output 
 
 | 版本 | 适合谁 |
 | --- | --- |
-| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.11-beta.2/MiScenes-Setup-0.11-beta.2-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
-| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.11-beta.2/MiScenes-Single-0.11-beta.2-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
+| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.11-beta.3/MiScenes-Setup-0.11-beta.3-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
+| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.11-beta.3/MiScenes-Single-0.11-beta.3-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
 
-只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.11-beta.2)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
+只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.11-beta.3)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
 
 ![MiScenes 深色界面，添加场景菜单](docs/add-menu.png)
 
@@ -57,7 +57,7 @@ MiScenes maps the 12 buttons of a compatible Xiaomi Bluetooth voice remote to Wi
 
 **Compatibility first.** Only the unit identified at the top has been tested. In Device Manager, open the Bluetooth HID device, choose Properties → Details → Device instance path, and compare the VID, PID and revision. A matching name or case does not guarantee compatibility. Other firmware versions and ARM64 are untested.
 
-1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.11-beta.2/MiScenes-Setup-0.11-beta.2-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.11-beta.2/MiScenes-Single-0.11-beta.2-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
+1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.11-beta.3/MiScenes-Setup-0.11-beta.3-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.11-beta.3/MiScenes-Single-0.11-beta.3-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
 2. Pair in Windows Bluetooth settings, wake the remote and confirm the matching device in MiScenes. Allow the original Quarbor installer to bind only that remote. Driver installation may require administrator approval.
 3. For push-to-talk, install [VB-CABLE](https://vb-audio.com/Cable/) separately. Button mapping works without it. The included mSBC decoder needs no FFmpeg. Hold the microphone button in Codex, release to stop, then check the transcript before tapping to send.
 4. Select a remote button, choose single, double or long press, then click 录制映射. Record one keyboard shortcut, mouse button or scroll direction in the capture area. Preview before saving. Use 启动应用 to pick an installed or running app or type an EXE path. Choose 组合操作 to chain actions, reuse the previous desktop app, reorder or disable steps, and test individual steps or the entire sequence. Global bindings override the same gesture across scenes. Tests perform real actions. Only import trusted configurations.
