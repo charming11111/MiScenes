@@ -130,40 +130,43 @@ partial class MiVoice {
         // Feed cards have a continuous background below their thumbnails.
         // Match repeated spans across many scanlines, including three-column feeds.
         void FeedRows(){
-            int step=Math.Max(2,D(3)), left=D(190), gap=D(8);
-            if(width<left+3*D(90))return;
-            for(int y=D(66);y<height;y+=step){
-                int start=-1,last=-1;
-                var spans=new List<Rectangle>();
-                for(int x=left;x<width;x+=2){
-                    if(diff(x,y,left-x,0)<=5)continue;
-                    if(start>=0 && x-last>gap){
-                        if(last-start>D(90))spans.Add(new Rectangle(start,y,last-start,step));
-                        start=-1;
+            int left=D(190),right=width-D(20),step=Math.Max(2,D(3));
+            if(right-left<3*D(90))return;
+            int top=-1,quiet=0;
+            for(int y=D(61);y<=height;y++){
+                int hits=0;
+                if(y<height)for(int x=left;x<right;x+=step)
+                    if(diff(x,y,left-x,0)>5&&++hits>12)break;
+                if(hits>12){if(top<0)top=y;quiet=0;continue;}
+                if(++quiet<D(5)&&y<height)continue;
+                if(top<0)continue;
+                int start=top,end=y-quiet+1;
+                top=-1;
+                if(end-start<D(70))continue;
+                // A poster may contain dark pixels. Measure each column over
+                // the full band instead of inferring its edge from one line.
+                var line=new List<Rectangle>();
+                int a=-1,b=-1;
+                for(int x=left;x<=right;x++){
+                    int ink=0;
+                    if(x<right)for(int j=start;j<end;j+=step)
+                        if(diff(x,j,left-x,0)>5)ink++;
+                    if(ink*step>(end-start)*0.27){
+                        if(a<0)a=x;
+                        b=x;
+                    }else if(a>=0&&(x-b>=D(7)||x==right)){
+                        if(b-a>D(85))line.Add(new Rectangle(a,start,b-a+1,end-start));
+                        a=-1;
                     }
-                    if(start<0)start=x;
-                    last=x;
                 }
-                if(start>=0&&last-start>D(90))spans.Add(new Rectangle(start,y,last-start,step));
-                if(spans.Count<3||spans[0].Left>width/3||width-last>D(85))continue;
-                int w=spans[0].Width;
-                if(spans.Any(r=>Math.Abs(r.Width-w)>D(9)))continue;
-                int pitch=spans[1].Left-spans[0].Left;
-                if(spans.Where((r,i)=>Math.Abs(r.Left-spans[0].Left-i*pitch)>D(8)).Any())continue;
-                // A blank strip across the entire row separates adjacent cards.
-                Func<int,bool> blank=j=>{
-                    int hits=0;
-                    for(int x=left;x<last;x+=step)
-                        if(diff(x,j,left-x,0)>6&&++hits>5)return false;
-                    return true;
-                };
-                int top=y,end=y;
-                while(top>D(60)&&(!blank(top-1)||!blank(top-3)))top--;
-                while(end<height&&(!blank(end)||(end+2<height&&!blank(end+2))))end++;
-                if(end-top<w*0.33||end-top>w*1.85)continue;
-                rows.Add(spans.Select(r=>new Rectangle(r.X,top,r.Width,end-top)).ToList());
-                y=end;
+                if(line.Count<3||line.Count>4||line[0].Left>width/3||width-line.Last().Right>D(80)&&Math.Abs(line[0].Left-(width-line.Last().Right))>D(240))continue;
+                int w=line[0].Width,pitch=line[1].Left-line[0].Left;
+                if(end-start<w*0.34||end-start>w*1.05)continue;
+                if(line.Where((r,i)=>Math.Abs(r.Width-w)>D(7)||Math.Abs(r.Left-line[0].Left-i*pitch)>D(7)).Any())continue;
+                rows.RemoveAll(old=>old[0].Top<end&&old[0].Bottom>start);
+                rows.Add(line);
             }
+            rows.Sort((a,b)=>a[0].Top.CompareTo(b[0].Top));
         }
         Rectangle Window(){
             var r=A.FromHandle(target).Current.BoundingRectangle;
@@ -172,6 +175,7 @@ partial class MiVoice {
         // Only accept the compact white play pill with a right-facing triangle.
         // A wider reservation button or the dark download action is not playable.
         bool White(int x,int y){
+            if(x<0||x>=width||y<0||y>=height)return false;
             int i=at(x,y);return data[i]>225&&data[i+1]>225&&data[i+2]>225;
         }
         bool grid,insideRow;
@@ -250,7 +254,7 @@ partial class MiVoice {
                     int w=x-left;
                     if(w<D(86)||w>D(150))continue;
                     int mid=left+w/2;
-                    if(!White(mid,y+D(34))||White(mid,y+D(42)))continue;
+                    if(y+D(42)>=height||!White(mid,y+D(34))||White(mid,y+D(42)))continue;
                     int cy=y+D(18);
                     int edge=left;
                     while(edge>2&&White(edge,cy))edge--;
@@ -283,7 +287,7 @@ partial class MiVoice {
                 var bits=b.LockBits(new Rectangle(0,0,width,height),System.Drawing.Imaging.ImageLockMode.ReadOnly,b.PixelFormat);
                 try{data=new byte[bits.Stride*height];Marshal.Copy(bits.Scan0,data,0,data.Length);}finally{b.UnlockBits(bits);}
             }
-            try{more.Clear();if(grid)GridRows();else{Rail();Results();if(rows.Count==0)Cards();if(rows.Count==0)FeedRows();}}finally{data=null;}
+            try{more.Clear();if(grid)GridRows();else{Rail();Results();if(rows.Count==0){Cards();FeedRows();}}}finally{data=null;}
             return side.Count>0||rows.Count>0;
         }
         protected override bool ShowWithoutActivation{get{return true;}}
@@ -318,14 +322,17 @@ partial class MiVoice {
         void Mark(){
             var r=Frame();if(r.IsEmpty){Hide();return;}
             r.Offset(bounds.Location);r.Inflate(3,3);
-            Bounds=r;
-            var area=new Region(ClientRectangle);
-            int border=Math.Max(3,D(3));
-            area.Exclude(new Rectangle(border,border,Width-2*border,Height-2*border));
-            var old=Region;Region=area;if(old!=null)old.Dispose();
+            bool resize=Size!=r.Size||Region==null;
+            if(resize){
+                Bounds=r;
+                var area=new Region(ClientRectangle);
+                int border=Math.Max(3,D(3));
+                area.Exclude(new Rectangle(border,border,Width-2*border,Height-2*border));
+                var old=Region;Region=area;if(old!=null)old.Dispose();
+            }
             if(!Visible)Show();
             SetWindowPos(Handle,new IntPtr(-1),r.X,r.Y,r.Width,r.Height,0x50);
-            Refresh();
+            if(resize)Refresh();
         }
         bool RefreshLayout(){
             if(!Scan()){row=-1;col=0;return false;}
@@ -348,6 +355,8 @@ partial class MiVoice {
             }finally{if(Cursor.Position==p)Cursor.Position=old;}
             dirty=true;age.Restart();return true;
         }
+        long scrollFinished;
+        int scrollKey;
         bool ScrollRows(int direction){
             if(grid||rows.Count==0||Window()!=bounds||GetForegroundWindow()!=target||Control.MouseButtons!=MouseButtons.None||Control.ModifierKeys!=Keys.None)return false;
             var rect=Selected();
@@ -361,18 +370,20 @@ partial class MiVoice {
                 for(int i=0;i<3;i++){
                     if(Cursor.Position!=at||GetForegroundWindow()!=target||GetAncestor(WindowFromPoint(at),2)!=target)break;
                     mouse_event(2048,0,0,unchecked((uint)(direction*120)),UIntPtr.Zero);
-                    System.Threading.Thread.Sleep(58);
+                    if(i<2)System.Threading.Thread.Sleep(25);
                 }
             }finally{if(Cursor.Position==at)Cursor.Position=old;}
-            System.Threading.Thread.Sleep(470);
+            System.Threading.Thread.Sleep(210);
             if(GetForegroundWindow()!=target||!RefreshLayout()||rows.Count==0)return false;
+            scrollKey=direction<0?1:0;
+            scrollFinished=Stopwatch.GetTimestamp();
             row=direction<0?rows.Count-1:0;
             col=Math.Min(col,rows[row].Count-1);
             return true;
         }
         void Key(int k){
             if(GetForegroundWindow()!=target){Close();return;}
-            idle.Restart();
+            long idleGap=idle.ElapsedMilliseconds;idle.Restart();
             if(k==7){
                 if(grid){ExitGrid();Mark();}
                 else if(row>=0&&insideRow){insideRow=false;Mark();}
@@ -382,7 +393,7 @@ partial class MiVoice {
             }
             if(k<0||k>4)return;
             if(k==4&&!Visible){Mark();return;}
-            if(Window()!=bounds||age.ElapsedMilliseconds>2000||(dirty&&k==3)){
+            if(Window()!=bounds||(k!=4&&idleGap>600&&age.ElapsedMilliseconds>2000)||(dirty&&k==3)){
                 if(dirty&&age.ElapsedMilliseconds<280)System.Threading.Thread.Sleep((int)(280-age.ElapsedMilliseconds));
                 if(!RefreshLayout()){Close();return;}
             }
@@ -446,6 +457,7 @@ partial class MiVoice {
                         int cmd=key;
                         long stamp=Stopwatch.GetTimestamp();
                         BeginInvoke(new Action(()=>{try{
+                            if(cmd==scrollKey&&stamp<scrollFinished)return;
                             if(cmd==4||Stopwatch.GetTimestamp()-stamp<Stopwatch.Frequency/4)Key(cmd);
                         }catch{Close();}}));
                     }
