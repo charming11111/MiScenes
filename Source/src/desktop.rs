@@ -14,7 +14,7 @@ impl App{
         let actions=center::layout(&self.c,&self.prefs);
         let labels=actions.iter().map(|t|t.name.clone());
         let mask=actions.iter().enumerate().filter(|(_,t)|t.id==center::NAV).fold(0usize,|m,(i,_)|m|(1<<i));
-        if let Ok(mut child)=Command::new(self.path.with_file_name("MiVoice.exe")).arg("--desk-grid").arg((h as usize).to_string()).arg(mask.to_string()).args(labels).env("MI_DESK_MODE",if self.c.uniform{"全局"}else if self.c.auto{"智能"}else{"固定"}).creation_flags(0x08000000).stdin(Stdio::piped()).spawn(){
+        if let Ok(mut child)=Command::new(self.path.with_file_name("MiVoice.exe")).arg("--desk-grid").arg((h as usize).to_string()).arg(mask.to_string()).args(labels).env("MI_DESK_BROWSER",if matches!(self.ctx.exe.as_str(),"chrome.exe"|"msedge.exe"|"firefox.exe"|"brave.exe"|"vivaldi.exe"|"opera.exe"){"1"}else{"0"}).env("MI_DESK_MODE",if self.c.uniform{"全局"}else if self.c.auto{"智能"}else{"固定"}).creation_flags(0x08000000).stdin(Stdio::piped()).spawn(){
             let input=child.stdin.take().unwrap();
             self.desk=Some(Desk{input,child,window:h as usize,actions,started:Instant::now()});
             self.g=Default::default();
@@ -68,13 +68,16 @@ impl App{
                         self.scene_notice();
                     }
                     68=>self.cmd(21,0),
-                    n @ (50..=58|63..=67)=>{
+                    64=>self.pointer_mode(true),
+                    n @ (50..=58|63|65..=67|70..=78)=>{
                         let keys:&[u16]=match n{
-                            50=>&[91,37],51=>&[91,38],52=>&[91,39],
-                            53=>&[17,91,37],54=>&[91,9],55=>&[17,91,39],
-                            56=>&[91,65],57=>&[91,78],58=>&[91,86],
-                            63=>&[91,68],64=>&[91,69],65=>&[18,9],
-                            66=>&[91,83],_=>&[91,73],
+                            50=>&[91,65],51=>&[91,17,86],52=>&[91,78],
+                            53=>&[91,16,83],54=>&[91,86],55=>&[91,75],
+                            56=>&[17,16,27],57=>&[91,73],58=>&[91,80],
+                            63=>&[91,68],65=>&[18,9],66=>&[91,83],67=>&[91,69],
+                            70=>&[17,16,9],71=>&[17,84],72=>&[17,9],
+                            73=>&[17,70],74=>&[17,16,84],75=>&[17,76],
+                            76=>&[17,189],77=>&[17,48],78=>&[17,187],_=>unreachable!(),
                         };
                         if !send_keys(keys,fg){self.operation_notice("操作未完成")}
                     }

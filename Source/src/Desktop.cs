@@ -61,8 +61,8 @@ internal partial class FlowWindow {
         return 0;
     }
     static int Desktop(IntPtr h,string[] labels,int mask=1,bool grid=false){
-        int result=0,sel=grid?4:0,page=0,pending=-1;var held=new Stopwatch();bool nav=false,commands=false;
-        var original=labels;var phrases=LocalVoice.Read("commands.txt").Take(9).ToArray();
+        int result=0,sel=grid?4:0,page=1,pending=-1;var held=new Stopwatch();bool nav=false,commands=false;
+        var original=labels;bool browser=Environment.GetEnvironmentVariable("MI_DESK_BROWSER")=="1";var phrases=LocalVoice.Read("commands.txt").Take(9).ToArray();
         string target="";bool codex=grid&&MiVoice.IsChatWindow(h);
         Item selected=null;var origin=Cursor.Position;
         var area=Screen.FromHandle(h).WorkingArea;
@@ -77,7 +77,7 @@ internal partial class FlowWindow {
             win.Paint+=(s,e)=>{
                 if(nav){using(var pen=new Pen(blue,4))e.Graphics.DrawRectangle(pen,2,2,win.Width-5,win.Height-5);return;}
                 var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
-                TextRenderer.DrawText(e.Graphics,grid?((commands?"常用指令 · 插入草稿":page==0?"快捷操作":page==1?"窗口与系统":"模式与应用")+"    "+(page+1)+" / 3    ·    "+Environment.GetEnvironmentVariable("MI_DESK_MODE")):"快捷操作",win.Font,new Rectangle(0,5,540,40),Color.White,flags);
+                TextRenderer.DrawText(e.Graphics,grid?((commands?"常用指令 · 插入草稿":page==0?"自定义":page==1?"常用与模式":browser?"浏览器":"系统工具")+"    "+(page+1)+" / 3    ·    "+Environment.GetEnvironmentVariable("MI_DESK_MODE")):"快捷操作",win.Font,new Rectangle(0,5,540,40),Color.White,flags);
                 for(int i=0;i<labels.Length;i++){
                     var r=new Rectangle(18+(i%3)*170,50+(i/3)*70,162,62);
                     using(var brush=new SolidBrush(i==sel?blue:light))e.Graphics.FillRectangle(brush,r);
@@ -87,17 +87,19 @@ internal partial class FlowWindow {
             };
             Action<int> turn=delta=>{
                 page=(page+delta+3)%3;pending=-1;sel=4;
-                commands=codex&&page==1;
+                commands=codex&&page==2;
                 if(commands)target=MiVoice.SafeContext(h);
-                labels=page==0?original:page==2?
-                    new[]{"智能模式","全局模式","关闭 · 固定","显示桌面","文件管理器","上一窗口","系统搜索","系统设置","打开 MiScenes"}:
-                    new[]{"贴靠左侧","最大化","贴靠右侧","上个桌面","任务视图","下个桌面","快速设置","通知中心","剪贴板"};
+                labels=page==0?original:page==1?
+                    new[]{"智能模式","全局模式","关闭 · 固定","显示桌面","鼠标模式","上一窗口","系统搜索","文件管理器","打开 MiScenes"}:
+                    browser?new[]{"上一标签","新建标签","下一标签","页内查找","恢复关闭页","地址栏","缩小","重置缩放","放大"}:
+                    new[]{"快速设置","音频输出","通知中心","截图","剪贴板","投屏","任务管理器","系统设置","显示模式"};
                 if(commands){
                     labels=Enumerable.Range(0,9).Select(i=>i<phrases.Length?phrases[i]:"未设置").ToArray();
                     sel=Math.Max(0,Math.Min(4,phrases.Length-1));
                 }
                 win.Invalidate();
             };
+            if(grid)turn(0);
             var last=Stopwatch.StartNew();var refresh=Stopwatch.StartNew();
             timer.Tick+=(s,e)=>{
                 if(GetForegroundWindow()!=h||last.ElapsedMilliseconds>45000){win.Close();return;}
@@ -112,7 +114,7 @@ internal partial class FlowWindow {
                         if(held.ElapsedMilliseconds>=360||(k==2&&sel%3==0)||(k==3&&sel%3==2)){turn(k==2?-1:1);return;}
                     }else if(k>=0)pending=-1;
                     if(pending>=0&&held.ElapsedMilliseconds>=360){turn(pending==2?-1:1);return;}
-                    if(k==4&&page>0&&!commands){result=(page==1?50:60)+sel;win.Close();return;}
+                    if(k==4&&page>0&&!commands){result=(page==1?60:browser?70:50)+sel;win.Close();return;}
                     if(k==4&&commands&&sel>=phrases.Length)return;
                 }
                 if(k==255||k==7||k==8||k==6){win.Close();return;}

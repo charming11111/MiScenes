@@ -15,7 +15,7 @@ internal static class LocalVoice {
     public static string[] Read(string key){
         string path=Path.Combine(home,key);
         if(File.Exists(path))return File.ReadAllLines(path).Where(x=>x.Trim()!="").ToArray();
-        return new[]{"继续开发。","全面测试并修复发现的问题。","保留现有配置，在本机重新安装并测试。","总结当前进度和未完成事项。","整理下一阶段优化计划。"};
+        return new[]{"继续开发。","全面测试并修复发现的问题。","保留现有配置，在本机重新安装并测试。","总结当前进度和未完成事项。","整理下一阶段优化计划。","对比几种方案，给出推荐理由。","只分析原因，暂时不要改动。","检查本次修改有没有影响现有功能。","用简单的步骤说明怎么使用。"};
     }
     public static void Health(string info){
         try{Directory.CreateDirectory(home);File.WriteAllText(Path.Combine(home,"voice-result.txt"),DateTime.Now.ToString("MM-dd HH:mm")+" "+info);}catch{}

@@ -378,7 +378,7 @@ struct App {
     chat_scroll: Option<(usize, usize)>,
     author_busy: bool,
     waiting_erase: Option<(Instant,usize)>,
-    waiting_hold: Option<(Instant,usize)>,
+    waiting_hold: Option<(Instant,usize,bool)>,
     stream_pending: Option<(Instant, usize)>,
     battery: Option<u8>,
     settings: bool,
@@ -1437,9 +1437,8 @@ impl App {
             if a==28 && idx==5 && self.author_busy && self.pressed.contains(&self.c.codes[5])
                 && self.direct && matches!(self.ctx.exe.as_str(),"codex.exe"|"chatgpt.exe") {
                 self.pending_send=false;
-                self.waiting_hold=Some((Instant::now(),fg as usize));
+                self.waiting_hold=Some((Instant::now(),fg as usize,false));
                 SetTimer(self.h,PULSE,25,None);
-                if !self.prefs.quiet_voice {self.operation_notice("正在收尾 · 请按住等待提示音");}
                 return;
             }
             if (!deleting && idx != 5)
@@ -1519,7 +1518,9 @@ impl App {
             self.author_busy = true;
             let win = self.h as usize;
             std::thread::spawn(move || {
+                let started=Instant::now();
                 let status = child.wait().ok().and_then(|s| s.code()).unwrap_or(6);
+                if !deleting {voice_event(if sending{"submit"}else{"dictation"},status as u128);voice_event("duration_ms",started.elapsed().as_millis());}
                 PostMessageW(
                     win as _,
                     AUTHOR,
@@ -1881,7 +1882,7 @@ impl App {
                 }
             }
         }
-        if let Some((at,target))=self.waiting_hold {
+        if let Some((at,target,notified))=self.waiting_hold {
             let valid=self.direct && !self.paused && !self.test && !self.pointer.active
                 && self.guard.is_none() && !flows::editing() && self.learn.is_none()
                 && self.ctx.window==target && self.started_for==target
@@ -1889,8 +1890,13 @@ impl App {
             match resume_hold(valid,target,GetForegroundWindow() as usize,at.elapsed().as_millis(),self.author_busy){
                 Some(start)=>{
                     self.waiting_hold=None;
+                    voice_event(if start{"resumed"}else{"cancelled"},at.elapsed().as_millis());
                     if start {self.act(28,5);}
                     else if valid && !self.prefs.quiet_voice {self.operation_notice("未开始录音 · 请松开后重试");}
+                }
+                None if queue_notice(at.elapsed().as_millis(),notified,self.prefs.quiet_voice)=>{
+                    self.waiting_hold=Some((at,target,true));
+                    self.operation_notice("上一段正在结束 · 请按住等开始音");
                 }
                 None=>{}
             }
@@ -1996,6 +2002,25 @@ impl App {
     }
 }
 // Never resume a released hold or switch the destination of a recording.
+fn voice_event(event:&str,value:u128){
+    // Only timing and result codes. No audio, window titles or draft text.
+    use std::io::Write;
+    let Some(dir)=std::env::var_os("LOCALAPPDATA") else{return};
+    let path=std::path::PathBuf::from(dir).join("MiScenes").join("voice-events.log");
+    let full=path.metadata().is_ok_and(|m|m.len()>65536);
+    if let Ok(mut file)=std::fs::OpenOptions::new().create(true).write(true).truncate(full).append(!full).open(path){
+        let ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let _=writeln!(file,"{ms} {event} {value}");
+    }
+}
+fn queue_notice(ms:u128,notified:bool,quiet:bool)->bool{ms>=800 && !notified && !quiet}
+#[test]
+fn quiet_brief_voice_queue(){
+    assert!(!queue_notice(799,false,false));
+    assert!(queue_notice(800,false,false));
+    assert!(!queue_notice(900,true,false));
+    assert!(!queue_notice(900,false,true));
+}
 fn resume_hold(valid:bool,target:usize,fg:usize,ms:u128,busy:bool)->Option<bool>{
     if !valid || target==0 || fg!=target || ms>4000 {Some(false)}
     else if busy {None} else {Some(true)}
