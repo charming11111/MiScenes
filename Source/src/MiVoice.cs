@@ -718,6 +718,12 @@ partial class MiVoice {
         }
         public int Muted(){int n;endpoint.GetMute(out n);return n;}
         public float Level(){float n;endpoint.GetScalar(out n);return n;}
+        // The bridge owns the cues. This scope ends after the target stops
+        // listening, but before bridge disposal plays the end cue.
+        public void BeginVoice(AudioBridge bridge,bool guard,bool mute=true){
+            if(bridge!=null)bridge.StartCue();
+            if(mute)Start(guard);
+        }
         public void Start(bool guard=false){
             try{
                 if(endpoint!=null&&Muted()==0){
@@ -738,6 +744,23 @@ partial class MiVoice {
     static ManualResetEvent released=new ManualResetEvent(false);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     static int Main(string[] args){
+        if(args.Length==2&&(args[0]=="--qq-nav"||args[0]=="--qq-layout")){
+            SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try{return TencentNav.Run(new IntPtr(long.Parse(args[1])),args[0]=="--qq-layout");}catch{return 16;}
+        }
+        if(args.Length==2&&args[0]=="--early-quiet")return EarlyQuiet(int.Parse(args[1]));
+        if(args.Length==2&&(args[1]=="--remote"||args[1]=="--hold"||args[1]=="--field"||
+            args[1]=="--field-pc"||args[1]=="--search-voice")){
+            long target;
+            if(long.TryParse(args[0],out target)&&GetForegroundWindow()==new IntPtr(target)){
+                try{
+                    using(var self=Process.GetCurrentProcess())
+                    using(var worker=Process.Start(new ProcessStartInfo(self.MainModule.FileName,"--early-quiet "+self.Id){
+                        UseShellExecute=false,CreateNoWindow=true
+                    })){}
+                }catch{} // Standard endpoint mute remains available.
+            }
+        }
         if(args.Length>=2&&args[0]=="--center"){
             SetProcessDPIAware();int rc=2;
             var thread=new Thread(()=>{rc=SceneCenter.Run(args);});
@@ -930,8 +953,7 @@ partial class MiVoice {
                 if(remote)Thread.Sleep(120);else if(released.WaitOne(150))return 3;
             }
             using(var quiet=new QuietPlayback()){
-            if(remote)bridge.StartCue();
-            quiet.Start(remote);
+            quiet.BeginVoice(remote?bridge:null,remote);
 
             var clock=Stopwatch.StartNew();
             if(conversation.Length==0){try{conversation=Conversation(root);}catch{}}

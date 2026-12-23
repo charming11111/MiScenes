@@ -7,6 +7,61 @@ using A=System.Windows.Automation.AutomationElement;
 using NAudio.CoreAudioApi;
 
 partial class MiVoice {
+    // This separate worker owns the short pre-cue mute. If the recorder exits
+    // early its process handle is signalled and the sessions are restored.
+    static int EarlyQuiet(int pid){
+        try{
+            using(var owner=Process.GetProcessById(pid))
+            using(var en=new MMDeviceEnumerator())
+            using(var device=en.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia)){
+                if(owner.HasExited||device.AudioEndpointVolume.Mute||
+                    device.FriendlyName.IndexOf("VB-Audio",StringComparison.OrdinalIgnoreCase)>=0)return 0;
+                var changed=new System.Collections.Generic.List<AudioSessionControl>();
+                var clock=Stopwatch.StartNew();
+                long launch;
+                long.TryParse(Environment.GetEnvironmentVariable("MI_LAUNCH_MS"),out launch);
+                long muted=-1;
+                try{
+                    var sessions=device.AudioSessionManager.Sessions;
+                    for(int i=0;i<sessions.Count;i++){
+                        AudioSessionControl session=null;
+                        try{
+                            session=sessions[i];
+                            int app=(int)session.GetProcessID;
+                            if(app<=0||app==pid||(int)session.State!=1||session.SimpleAudioVolume.Mute)continue;
+                            using(var process=Process.GetProcessById(app)){
+                                if(process.ProcessName.Equals("MiVoice",StringComparison.OrdinalIgnoreCase))continue;
+                            }
+                            changed.Add(session);
+                            session=null;
+                            changed[changed.Count-1].SimpleAudioVolume.Mute=true;
+                        }catch{}finally{if(session!=null)session.Dispose();}
+                    }
+                    if(changed.Count==0)return 0;
+                    muted=DateTime.UtcNow.Ticks/10000-62135596800000L-launch;
+                    // Once the master mute takes over, restore per-app levels underneath it.
+                    while(clock.ElapsedMilliseconds<7000&&!owner.WaitForExit(20)){
+                        if(device.AudioEndpointVolume.Mute)break;
+                    }
+                }finally{
+                    int restored=0;
+                    foreach(var session in changed){
+                        try{
+                            for(int i=0;i<3;i++){
+                                try{
+                                    if(session.SimpleAudioVolume.Mute)session.SimpleAudioVolume.Mute=false;
+                                    if(!session.SimpleAudioVolume.Mute){restored++;break;}
+                                }catch{}
+                                Thread.Sleep(20);
+                            }
+                        }finally{try{session.Dispose();}catch{}}
+                    }
+                    if(launch>0)SearchReport("early muteMs="+muted+" sessions="+changed.Count+" restored="+restored+" durationMs="+clock.ElapsedMilliseconds);
+                }
+            }
+            return 0;
+        }catch{return 1;}
+    }
     const string DraftTitle="MiScenes · 终端语音草稿";
     static int TerminalDraft(){
         var t=new Thread(()=>{
@@ -64,7 +119,69 @@ partial class MiVoice {
             }
         }
     }
+    [System.Runtime.InteropServices.DllImport("user32")] static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern IntPtr GetWindow(IntPtr h,uint cmd);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern IntPtr WindowFromPoint(System.Drawing.Point p);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern IntPtr GetAncestor(IntPtr h,uint flag);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern void mouse_event(uint f,uint x,uint y,uint data,UIntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+    static bool QQBar(IntPtr h){
+        var prev=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{return QQPhysical(h);}finally{if(prev!=IntPtr.Zero)SetThreadDpiAwarenessContext(prev);}
+    }
+    static bool QQPhysical(IntPtr h){
+        int pid;GetWindowThreadProcessId(h,out pid);
+        using(var p=Process.GetProcessById(pid))if(p.ProcessName.ToLowerInvariant()!="qqlive")return false;
+        var w=A.FromHandle(h);
+        var r=w.Current.BoundingRectangle;
+        if(w.Current.ClassName!="EVO_WidgetWin_0"||GetWindow(h,4)==IntPtr.Zero||r.Width<650||r.Width>10000)return false;
+        int cx=0,cy=0,rad=0;
+        using(var b=new System.Drawing.Bitmap((int)r.Width,144)){
+            using(var g=System.Drawing.Graphics.FromImage(b)){
+                var dc=g.GetHdc();try{if(!PrintWindow(h,dc,2))return false;}finally{g.ReleaseHdc(dc);}
+            }
+            // Match a circular lens, diagonal handle and adjacent vertical divider.
+            var bits=b.LockBits(new System.Drawing.Rectangle(0,0,b.Width,b.Height),System.Drawing.Imaging.ImageLockMode.ReadOnly,b.PixelFormat);
+            var bytes=new byte[bits.Stride*b.Height];
+            try{System.Runtime.InteropServices.Marshal.Copy(bits.Scan0,bytes,0,bytes.Length);}finally{b.UnlockBits(bits);}
+            Func<int,int,int> light=(x,y)=>bytes[y*bits.Stride+4*x+1];
+            for(int x=b.Width/4;x<b.Width-140&&rad==0;x++)
+            for(int y=17;y<96&&rad==0;y++){
+                if(light(x,y)<110)continue;
+                for(int a=5;a<=21;a++){
+                    int v=y+a; if(v<3.6*a||v>4.65*a)continue;
+                    int baseLevel=light(x,v);
+                    int threshold=Math.Max(96,baseLevel+22);
+                    if(light(x,y)<threshold||light(x,v+a)<threshold||light(x-a,v)<threshold||light(x+a,v)<threshold)continue;
+                    int hits=0;
+                    for(int j=0;j<16;j++){
+                        double angle=j*Math.PI/8;
+                        int xx=x+(int)Math.Round(a*Math.Cos(angle)),yy=v+(int)Math.Round(a*Math.Sin(angle));
+                        if(light(xx,yy)>threshold||light(xx+1,yy)>threshold||light(xx,yy+1)>threshold)hits++;
+                    }
+                    if(hits<15||light(x+a,v+a)<threshold||light(x-a,v+a)>threshold)continue;
+                    for(int dx=3*a;dx<=5*a;dx++){
+                        int n=0;
+                        for(int k=-a/2;k<=a/2;k++)if(light(x+dx,v+k)>light(x+dx-3,v+k)+10)n++;
+                        if(n>=a-1 && x>10*a){cx=x;cy=v;rad=a;break;}
+                    }
+                    if(rad!=0)break;
+                }
+            }
+        }
+        if(rad==0)return false;
+        var at=new System.Drawing.Point((int)r.Left+cx-rad*10,(int)r.Top+cy);
+        if(GetForegroundWindow()!=h||GetAncestor(WindowFromPoint(at),2)!=h||Control.MouseButtons!=MouseButtons.None)return false;
+        var old=Cursor.Position;
+        try{
+            Cursor.Position=at;Thread.Sleep(45);
+            if(Cursor.Position!=at||GetForegroundWindow()!=h||GetAncestor(WindowFromPoint(at),2)!=h||w.Current.BoundingRectangle!=r)return false;
+            mouse_event(6,0,0,0,UIntPtr.Zero);
+        }finally{if(Cursor.Position==at)Cursor.Position=old;}
+        Thread.Sleep(120);return GetForegroundWindow()==h;
+    }
     static int FieldVoice(IntPtr h,bool pc){
+        if(Environment.GetEnvironmentVariable("MI_QQ_SEARCH")=="1"&&!QQBar(h))return 16;
         var edit=A.FocusedElement;
         if(edit==null||edit.Current.IsPassword||!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h)return 16;
         var id=RowId(edit);
@@ -83,8 +200,13 @@ partial class MiVoice {
             }else{
                 int rc=stream.Open(true,true);if(rc!=0)return rc;
             }
+            using(var quiet=new QuietPlayback())
             using(var language=new SearchLanguage(h)){
-                if(!SameField(h,id)||released.WaitOne(0)||!Chord(72,false))return 16;
+                if(!SameField(h,id)||released.WaitOne(0))return 16;
+                // The remote buffer is live. Play the cue while Windows attaches
+                // to the cable instead of serializing the two startup delays.
+                if(!pc)stream.BeforeDictation(true);
+                if(!SameField(h,id)||!Chord(72,false))return 16;
                 int result=59;
                 try {
                     var clock=Stopwatch.StartNew();
@@ -97,21 +219,17 @@ partial class MiVoice {
                         if(!active)return 54;
                         Thread.Sleep(250);
                         if(!SameField(h,id))return 2;
-                        stream.Invoked();stream.StartCue();
+                        stream.Invoked();
                     }
-                    // Keep both cues audible and leave the virtual cable untouched.
-                    using(var quiet=new QuietPlayback()){
-                        if(!released.WaitOne(0)){
-                            try{
-                                using(var speaker=en.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia)){
-                                    if(speaker.FriendlyName.IndexOf("VB-Audio",StringComparison.OrdinalIgnoreCase)<0)
-                                        quiet.Start(true);
-                                }
-                            }catch(System.Runtime.InteropServices.COMException){}
+                    bool mute=false;
+                    try{
+                        using(var speaker=en.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia)){
+                            mute=speaker.FriendlyName.IndexOf("VB-Audio",StringComparison.OrdinalIgnoreCase)<0;
                         }
-                        while(!released.WaitOne(60)){
-                            if(clock.ElapsedMilliseconds>60000||!SameField(h,id))return 2;
-                        }
+                    }catch(System.Runtime.InteropServices.COMException){}
+                    quiet.BeginVoice(stream,true,mute);
+                    while(!released.WaitOne(60)){
+                        if(clock.ElapsedMilliseconds>60000||!SameField(h,id))return 2;
                     }
                     if(!pc){
                         if(!stream.Drain())return 12;

@@ -18,13 +18,13 @@ internal sealed class AudioBridge : IDisposable {
     bool diagnostic, cue;
     readonly MicTone.Session tones=new MicTone.Session();
     Thread cueWorker;
-    public void BeforeDictation(){
+    public void BeforeDictation(bool overlap=false){
         if(Environment.GetEnvironmentVariable("MI_CUES")!="1"||MicTone.Volume()==0)return;
         cue=true;cueRequest=Elapsed();
         cueWorker=new Thread(()=>tones.Signal(true)){IsBackground=true};
         cueWorker.Start();
         // The remote is already streaming to PCM memory. Keep the loud attack outside the communications session.
-        cueWorker.Join(815);
+        if(!overlap)cueWorker.Join(815);
     }
     public void StartCue(){
         if(cueWorker!=null){

@@ -289,6 +289,14 @@ pub unsafe fn foreground(h: HWND) -> Option<Context> {
     Some(ctx)
 }
 impl Config {
+    pub fn add_tencent(&mut self) {
+        self.tencent_ready=true;
+        if self.scenes.len()>=40 || self.scenes.iter().any(|s|s.name=="腾讯视频"||s.apps.iter().any(|a|a=="qqlive.exe")) {return}
+        let mut keys=[[0;3];12];
+        keys[..10].copy_from_slice(&[[2,0,0],[3,0,0],[4,0,4],[5,0,5],[1,22,0],[0;3],[0,0,26],[10,0,0],[0,0,0],[6,0,0]]);
+        keys[10]=[7,0,0];
+        self.scenes.push(Scene{policy:Default::default(),name:"腾讯视频".into(),keys,kind:None,apps:vec!["qqlive.exe".into()]});
+    }
     pub fn upgrade(&mut self) {
         if self.smart_ready {
             return;

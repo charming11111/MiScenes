@@ -4,6 +4,7 @@ mod desktop;
 mod center;
 mod input_guard;
 mod field;
+mod tencent;
 mod playback;
 mod share;
 mod flows;
@@ -1241,6 +1242,9 @@ impl App {
             }
             return;
         }
+        if matches!(a,9|22) && idx==4 && self.ctx.exe=="qqlive.exe" && self.ctx.window==fg as usize && self.c.scenes[self.c.selected].apps.iter().any(|a|a=="qqlive.exe") && self.c.global[idx]==[0;3] {
+            tencent::fullscreen(fg);return
+        }
         if self.blocked && self.direct && self.c.auto && self.c.universal.enabled && self.ctx.window==fg as usize
             && self.c.global[idx]==[0;3] && shell_hold(&self.ctx.exe,idx).is_some_and(|keys|keys.contains(&a)){
             if [16,17,18,91,92].iter().any(|&key|GetAsyncKeyState(key)<0){return}
@@ -1853,6 +1857,7 @@ impl App {
         if self.guard.is_some() && GetForegroundWindow() != self.h {
             return;
         }
+        if self.tencent_edge(idx,down,current){return;}
         if self.field_edge(idx,down,current){return;}
         if self.direct && self.c.auto && self.c.universal.enabled && self.guard.is_none()
             && self.ctx.window==current && self.blocked && self.c.global[idx]==[0;3] {
@@ -1994,6 +1999,7 @@ impl App {
                             .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })
                             .arg(target.to_string())
                             .env("MI_LAUNCH_MS",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string())
+                            .env("MI_QQ_SEARCH",if field&&self.tencent_voice(){"1"}else{"0"})
                             .env("MI_FIELD_SUBMIT",if search||field&&self.field_submit(){"1"}else{"0"})
                             .arg(if field {if self.prefs.computer_mic {"--field-pc"}else{"--field"}}else if search{if self.prefs.computer_mic{"--field-pc"}else{"--search-voice"}}else{"--stream"})
                             .stdin(std::process::Stdio::piped())
@@ -2395,6 +2401,12 @@ fn main() {
                 alert(nil(), &e.to_string());
                 return;
             }
+        }
+        if use_q && !c.tencent_ready {
+            let backup=path.with_extension("before-tencent.json");
+            if !backup.exists() && fs::copy(&path,&backup).is_err(){alert(nil(),"备份失败");return}
+            c.add_tencent();
+            if let Err(e)=c.save(&path){alert(nil(),&e.to_string());return}
         }
         if use_q && !c.folder_nav {
             if let Some(scene) = c.scenes.iter_mut().find(|s| s.kind == Some(9)) {

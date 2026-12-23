@@ -9,6 +9,7 @@ enum Kind {
     Chat,
     Draft,
     Terminal,
+    Tencent,
 }
 fn terminal(exe: &str) -> bool {
     matches!(
@@ -48,6 +49,29 @@ fn purpose(exe: &str, role: &str, id: &str, name: &str) -> Kind {
         return Kind::Draft;
     }
     if role == "searchbox"
+        || matches!(
+            id,
+            "search_input"
+                | "search-input"
+                | "search_box"
+                | "search-box"
+                | "searchfield"
+                | "searchtext"
+        )
+        || matches!(
+            name,
+            "搜索视频"
+                | "搜索音乐"
+                | "搜索歌曲"
+                | "搜索歌手"
+                | "搜索内容"
+                | "搜索关键字"
+                | "搜索关键词"
+                | "搜索视频、音乐"
+                | "search videos"
+                | "search music"
+                | "search songs"
+        )
         || matches!(
             id,
             "searchtextbox" | "searchbox" | "searchinput" | "search-edit"
@@ -214,6 +238,7 @@ fn probe(h: usize, exe: &str, remember: bool, same: bool) -> Option<Kind> {
 }
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) qq: super::tencent::Nav,
     target: usize,
     kind: Option<Kind>,
     active: bool,
@@ -324,7 +349,18 @@ impl App {
                 return true;
             }
             self.field.pending = false;
+            if self.field.kind == Some(Kind::Tencent) {
+                return true;
+            }
             if !self.field.active || self.field.target != h {
+                if self.field.kind == Some(Kind::Search)
+                    && self.field.target == h
+                    && modifiers_up()
+                    && !self.author_busy
+                    && probe(h, exe, false, true) == Some(Kind::Search)
+                {
+                    send_keys(&[13], h as HWND);
+                }
                 return true;
             }
             if self.field.running {
@@ -353,7 +389,7 @@ impl App {
             if !self.field.active || self.field.target != h {
                 return false;
             }
-            if probe(h, exe, false, true).is_none() {
+            if !self.qq_editing(h) && probe(h, exe, false, true).is_none() {
                 self.field.active = false;
                 return true;
             }
@@ -365,9 +401,16 @@ impl App {
             }
             return true;
         }
-        let same =
-            self.field.active && self.field.target == h && probe(h, exe, false, true).is_some();
-        let kind = if terminal(exe) {
+        let same = self.qq_editing(h)
+            || self.field.active && self.field.target == h && probe(h, exe, false, true).is_some();
+        let kind = if exe == "qqlive.exe"
+            && super::tencent::home(h as HWND)
+            && self.c.scenes[self.c.selected].apps.iter().any(|a| a == exe)
+            && self.c.scenes[self.c.selected].keys[5] == [0; 3]
+            && !self.c.uniform
+        {
+            Some(Kind::Tencent)
+        } else if terminal(exe) {
             Some(Kind::Terminal)
         } else if same {
             self.field.kind
@@ -392,6 +435,7 @@ impl App {
     }
     pub(super) unsafe fn field_tick(&mut self) {
         let h = GetForegroundWindow() as usize;
+        self.tencent_tick(h);
         if let Some((target, edit, k, start, next)) = self.field.note_repeat {
             if target != h
                 || !self.pressed.contains(&self.c.codes[k])
@@ -473,7 +517,7 @@ impl App {
             {
                 self.field.repeat = None
             } else if Instant::now() >= next {
-                if probe(h, &self.ctx.exe, false, true).is_none() {
+                if !self.qq_editing(h) && probe(h, &self.ctx.exe, false, true).is_none() {
                     self.field.repeat = None;
                     return;
                 }
@@ -507,7 +551,9 @@ impl App {
                 }
                 return;
             }
-            if probe(h, &self.ctx.exe, false, true).is_none() {
+            if self.field.kind != Some(Kind::Tencent)
+                && probe(h, &self.ctx.exe, false, true).is_none()
+            {
                 return;
             }
             self.field.selecting = None;
@@ -521,6 +567,7 @@ impl App {
         self.field.draft_launch = None;
     }
     pub(super) fn field_on_switch(&mut self) {
+        self.field.qq = Default::default();
         self.field.note_repeat = None;
         self.field.selecting = None;
         self.field.active = false;
@@ -528,16 +575,31 @@ impl App {
         self.field.pending = false;
         self.field.repeat = None;
     }
+    pub(super) fn qq_editing(&self, h: usize) -> bool {
+        self.field.active && self.field.target == h && self.tencent_voice()
+    }
+    pub(super) fn tencent_voice(&self) -> bool {
+        self.field.kind == Some(Kind::Tencent)
+    }
     pub(super) fn field_submit(&self) -> bool {
         matches!(self.field.kind, Some(Kind::Chat | Kind::Search))
     }
     pub(super) fn field_busy(&self) -> bool {
-        self.field.note_repeat.is_some()
+        self.field.qq.busy()
+            || self.field.note_repeat.is_some()
             || self.field.draft_launch.is_some()
             || self.field.pending
             || self.field.repeat.is_some()
     }
     pub(super) fn field_result(&mut self, status: usize) {
+        if self.field.running
+            && self.tencent_voice()
+            && status == 159
+            && self.field.target == self.ctx.window
+            && self.ctx.exe == "qqlive.exe"
+        {
+            self.field.active = true;
+        }
         self.field.finish(status);
     }
 }
