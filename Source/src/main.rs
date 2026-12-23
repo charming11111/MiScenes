@@ -1081,7 +1081,9 @@ impl App {
     unsafe fn sync(&mut self) {
         let fg=GetForegroundWindow() as usize;
         if self.ctx.window!=0 && fg!=self.ctx.window {
+            let navigation=self.field.qq.transition(self.ctx.window,fg);
             self.field_on_switch();
+            self.field.qq=navigation;
             self.waiting_hold=None;
             self.cancel_power();
             self.g=Default::default();

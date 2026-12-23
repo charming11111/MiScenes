@@ -487,7 +487,7 @@ partial class MiVoice {
             // Only fill an omitted thumbnail when an adjacent grid confirms
             // its column and the gap contains image data at that position.
             foreach(var line in rows){
-                if(line.Count<3||line[0].Width<D(85))continue;
+                if(line.Count<2||line[0].Width<D(85))continue;
                 var first=line[0];
                 var template=rows.FirstOrDefault(t=>t.Count>line.Count&&Math.Abs(t[0].Width-first.Width)<D(5)
                     &&line.All(r=>t.Any(v=>Math.Abs(v.Left-r.Left)<D(6))));
@@ -628,6 +628,45 @@ partial class MiVoice {
                 top=-1;
             }
         }
+        // Keep only a coarse cover signature in memory. History can reorder
+        // after playback, so a row/column alone is not a reliable bookmark.
+        readonly Dictionary<Rectangle,int[]> covers=new Dictionary<Rectangle,int[]>();
+        void SampleCovers(){
+            covers.Clear();
+            if(player||grid)return;
+            foreach(var line in rows)foreach(var r in line){
+                if(r.Width<D(80)||r.Height<D(55)||r.Left<0||r.Top<0||r.Right>width||r.Bottom>height)continue;
+                var a=new int[48];
+                for(int i=0;i<a.Length;i++){
+                    int x=r.Left+r.Width*(2*(i%8)+1)/16,y=r.Top+r.Height*(2*(i/8)+1)/12;
+                    a[i]=(G(x-2,y)+G(x+2,y)+G(x,y-2)+G(x,y+2))/4;
+                }
+                covers[r]=a;
+            }
+        }
+        bool watching,away;
+        int[] cover;
+        void Remember(){
+            covers.TryGetValue(Selected(),out cover);
+            watching=true;
+        }
+        bool Resume(){
+            watching=false;away=false;
+            idle.Restart();
+            if(!RefreshLayout()||row<0)return false;
+            if(cover!=null){
+                int best=48*22;
+                foreach(var item in covers){
+                    int score=0;
+                    for(int i=0;i<48;i++)score+=Math.Abs(item.Value[i]-cover[i]);
+                    if(score>=best)continue;
+                    best=score;
+                    row=rows.FindIndex(line=>line.Contains(item.Key));
+                    col=rows[row].IndexOf(item.Key);
+                }
+            }
+            cover=null;Mark();return true;
+        }
         bool Scan(){
             bounds=Window();width=bounds.Width;height=bounds.Height;
             scale=Math.Max(96,Math.Min(288,(int)GetDpiForWindow(target)));
@@ -640,7 +679,7 @@ partial class MiVoice {
                 var bits=b.LockBits(new Rectangle(0,0,width,height),System.Drawing.Imaging.ImageLockMode.ReadOnly,b.PixelFormat);
                 try{data=new byte[bits.Stride*height];Marshal.Copy(bits.Scan0,data,0,data.Length);}finally{b.UnlockBits(bits);}
             }
-            try{channelPage=false;playlist=false;SampleRows();categories.Clear();more.Clear();if(player)PlayerRows();else if(grid)GridRows();else{clockButton=FindHistory();Rail();Results();Cards();if(!searchLayout){FeedRows();Categories();Playlist();}CompleteRows();if(rows.Count==0&&side.Count>0)ChannelIcons();}}finally{data=null;}
+            try{channelPage=false;playlist=false;SampleRows();categories.Clear();more.Clear();if(player)PlayerRows();else if(grid)GridRows();else{clockButton=FindHistory();Rail();Results();Cards();if(!searchLayout){FeedRows();Categories();Playlist();}CompleteRows();if(rows.Count==0&&side.Count>0)ChannelIcons();}SampleCovers();}finally{data=null;}
             return side.Count>0||rows.Count>0;
         }
         protected override bool ShowWithoutActivation{get{return true;}}
@@ -767,6 +806,7 @@ partial class MiVoice {
         }
         void Key(int k){
             if(GetForegroundWindow()!=target){Close();return;}
+            if(watching&&!Resume()){Close();return;}
             long idleGap=idle.ElapsedMilliseconds;idle.Restart();
             if(header){
                 if(!Visible){if(RefreshLayout()&&!clockButton.IsEmpty)Mark();else Close();return;}
@@ -814,6 +854,7 @@ partial class MiVoice {
                         if(more.Contains(Selected())){HoverMore(Selected());Mark();}
                         else if(player||playlist){
                             if(ClickItem()){
+                                if(playlist&&!player){Remember();Hide();AwaitPlayer();if(GetForegroundWindow()!=target)return;watching=false;}
                                 System.Threading.Thread.Sleep(280);
                                 bool wasRange=ranges;
                                 if(GetForegroundWindow()==target&&RefreshLayout()){
@@ -824,7 +865,7 @@ partial class MiVoice {
                             }
                         }else if(ClickItem()){
                             if(channelPage){Close();return;}
-                            Hide();if(!Episodes())AwaitPlayer();
+                            Remember();Hide();if(!Episodes())AwaitPlayer();
                         }
                     }else Mark();
                 }
@@ -887,6 +928,12 @@ partial class MiVoice {
             using(var timer=new Timer{Interval=150}){
                 timer.Tick+=(s,e)=>{
                     try{
+                        if(watching){
+                            if(GetForegroundWindow()!=target){away=true;return;}
+                            if(away){away=false;if(!Resume())Close();return;}
+                            if(age.ElapsedMilliseconds<2200)return;
+                            watching=false;
+                        }
                         if(GetForegroundWindow()!=target||(!player&&idle.ElapsedMilliseconds>18000)){Close();return;}
                         if(grid && Cursor.Position!=hoverPoint){Close();return;}
                         if(Window()!=bounds){if(grid)Close();else if(RefreshLayout())Mark();else Close();}

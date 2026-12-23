@@ -19,6 +19,7 @@ impl Drop for Physical {
 }
 #[derive(Default)]
 pub(super) struct Nav {
+    bookmark: Option<(usize, std::process::ChildStdin)>,
     side: bool,
     closing: bool,
     pipe: Option<std::process::ChildStdin>,
@@ -49,6 +50,26 @@ impl Nav {
                 let _ = writeln!(p, "{k}");
             }
         }
+    }
+    // Keep the home selection separate from the player's episode navigator.
+    pub(super) unsafe fn transition(&mut self, from: usize, to: usize) -> Self {
+        let mut next = Self::default();
+        if self.pipe.is_none() && self.bookmark.is_none() {
+            return next;
+        }
+        let dest = to as HWND;
+        if let Some((origin, pipe)) = self.bookmark.take() {
+            if origin == to && home(dest) {
+                next.pipe = Some(pipe);
+            } else if !dest.is_null() && player_home(playback_root(dest)) as usize == origin {
+                next.bookmark = Some((origin, pipe));
+            }
+        } else if home(from as HWND) && !dest.is_null()
+            && player(playback_root(dest)) && player_home(playback_root(dest)) as usize == from
+        {
+            next.bookmark = self.pipe.take().map(|p| (from, p));
+        }
+        next
     }
     pub fn busy(&self) -> bool {
         self.held.is_some()
