@@ -104,16 +104,66 @@ unsafe fn owns(h: HWND, p: POINT) -> bool {
     GetWindowThreadProcessId(h, &mut b);
     a == b && a != 0
 }
+// QQLive may leave its large video surface foreground after opening a card.
+unsafe fn playback_root(h: HWND) -> HWND {
+    let owner = GetWindow(h, GW_OWNER);
+    if owner.is_null() || !evo(h) || !player(owner) {
+        return h;
+    }
+    let (mut a, mut b) = (0, 0);
+    GetWindowThreadProcessId(h, &mut a);
+    GetWindowThreadProcessId(owner, &mut b);
+    let mut r: RECT = zeroed();
+    if a == b
+        && a != 0
+        && GetWindowRect(h, &mut r) != 0
+        && r.right - r.left >= 360
+        && r.bottom - r.top >= 210
+    {
+        owner
+    } else {
+        h
+    }
+}
+unsafe fn activate_playback(h: HWND) -> HWND {
+    let root = playback_root(h);
+    if root != h && GetForegroundWindow() == h {
+        SetForegroundWindow(root);
+    }
+    root
+}
 pub(super) unsafe fn fullscreen(h: HWND) -> bool {
-    if !player(h) || GetForegroundWindow() != h {
+    let root = activate_playback(h);
+    if !player(root) {
         return false;
     }
-    send_keys(&[13], h);
+    if root == h {
+        return send_keys(&[13], h);
+    }
+    // Chromium's surface relinquishes focus asynchronously.
+    let (parent, surface) = (root as usize, h as usize);
+    std::thread::spawn(move || unsafe {
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let current = GetForegroundWindow();
+            if current == parent as HWND {
+                std::thread::sleep(std::time::Duration::from_millis(65));
+                if player(current) {
+                    send_keys(&[13], current);
+                }
+                return;
+            }
+            if current != surface as HWND {
+                return;
+            }
+        }
+    });
     true
 }
 // The application's own close control stops its renderer and hides the player.
 // Sending WM_CLOSE destroys the player and can leave TMPThumbHD playing.
 unsafe fn close_player(h: HWND) {
+    let h = activate_playback(h);
     if !player(h) || GetForegroundWindow() != h {
         return;
     }
@@ -126,103 +176,88 @@ unsafe fn close_player(h: HWND) {
     std::thread::spawn(move || unsafe {
         let _dpi = Physical::enter();
         let h = handle as HWND;
-        if full {
-            std::thread::sleep(std::time::Duration::from_millis(480));
-        }
-        if GetForegroundWindow() != h || !player(h) || covers_monitor(h) || GetAsyncKeyState(1) < 0
-        {
-            return;
-        }
-        let mut r: RECT = zeroed();
-        let mut old: POINT = zeroed();
-        if GetWindowRect(h, &mut r) == 0 || GetCursorPos(&mut old) == 0 {
-            return;
-        }
         let dpi = GetDpiForWindow(h) as i32;
-        let p = POINT {
-            x: r.right - dpi * 2,
-            y: r.top + dpi / 4,
-        };
-        if !owns(h, p) || SetCursorPos(p.x, p.y) == 0 {
+        let mut old: POINT = zeroed();
+        if GetCursorPos(&mut old) == 0 {
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(310));
-        let mut cur: POINT = zeroed();
-        if GetForegroundWindow() != h || GetCursorPos(&mut cur) == 0 || cur.x != p.x || cur.y != p.y
-        {
-            return;
-        }
-        if GetWindowRect(h, &mut r) == 0 || !player(h) || covers_monitor(h) {
-            return;
-        }
-        let hit = title_button(h, &r, dpi);
-        if let Some(at) = hit {
-            let mut now: RECT = zeroed();
-            if GetForegroundWindow() == h
-                && GetWindowRect(h, &mut now) != 0
-                && now.top == r.top
-                && now.right == r.right
-                && owns(h, at)
-                && GetAsyncKeyState(1) >= 0
-                && GetCursorPos(&mut cur) != 0
-                && cur.x == p.x
-                && cur.y == p.y
+        let mut moved = None;
+        let mut signaled = false;
+        for attempt in 0..20 {
+            let mut r: RECT = zeroed();
+            let mut cur: POINT = zeroed();
+            let expected = moved.unwrap_or(old);
+            if GetForegroundWindow() != h
+                || GetWindowRect(h, &mut r) == 0
+                || GetCursorPos(&mut cur) == 0
+                || cur.x != expected.x
+                || cur.y != expected.y
+                || GetAsyncKeyState(1) < 0
             {
-                // Briefly mark the verified close control, without activating another window.
-                let dc = GetWindowDC(h);
-                if !dc.is_null() {
-                    let brush = CreateSolidBrush(0x00ff9f28);
-                    if !brush.is_null() {
-                        let x = at.x - r.left;
-                        let y = at.y - r.top;
-                        for d in dpi / 6..dpi / 6 + 3 {
-                            FrameRect(
-                                dc,
-                                &RECT {
-                                    left: x - d,
-                                    top: y - d,
-                                    right: x + d,
-                                    bottom: y + d,
-                                },
-                                brush,
-                            );
-                        }
-                        DeleteObject(brush);
-                        GdiFlush();
+                return;
+            }
+            if !covers_monitor(h) && player(h) {
+                if let Some(at) = title_button(h, &r, dpi) {
+                    if !owns(h, at) {
+                        break;
                     }
-                    ReleaseDC(h, dc);
-                    std::thread::sleep(std::time::Duration::from_millis(140));
-                    InvalidateRect(h, std::ptr::null(), 0);
+                    let mut client = at;
+                    if ScreenToClient(h, &mut client) == 0 {
+                        break;
+                    }
+                    let pos = ((client.y as isize) << 16) | (client.x as isize & 65535);
+                    if GetForegroundWindow() != h {
+                        break;
+                    }
+                    PostMessageW(h, WM_MOUSEMOVE, 0, pos);
+                    PostMessageW(h, WM_LBUTTONDOWN, 1, pos);
+                    PostMessageW(h, WM_LBUTTONUP, 0, pos);
+                    std::thread::sleep(std::time::Duration::from_millis(85));
+                    if GetForegroundWindow() == h
+                        && IsWindowVisible(h) != 0
+                        && owns(h, at)
+                        && GetCursorPos(&mut cur) != 0
+                        && cur.x == expected.x
+                        && cur.y == expected.y
+                        && GetAsyncKeyState(1) >= 0
+                        && title_button(h, &r, dpi).is_some()
+                    {
+                        if SetCursorPos(at.x, at.y) != 0 {
+                            moved = Some(at);
+                            if GetForegroundWindow() == h && owns(h, at) {
+                                pointer::send_mouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
+                            }
+                        }
+                    }
+                    break;
                 }
-                if GetForegroundWindow() != h
-                    || GetCursorPos(&mut cur) == 0
-                    || cur.x != p.x
-                    || cur.y != p.y
-                    || !owns(h, at)
+                let p = POINT {
+                    x: r.right - dpi * 2,
+                    y: r.top + dpi / 4,
+                };
+                if !signaled {
+                    PostMessageW(
+                        h,
+                        WM_MOUSEMOVE,
+                        0,
+                        ((dpi as isize / 4) << 16) | ((p.x - r.left) as isize & 65535),
+                    );
+                    signaled = true;
+                } else if attempt >= 3
+                    && moved.is_none()
+                    && owns(h, p)
+                    && SetCursorPos(p.x, p.y) != 0
                 {
-                    return;
-                }
-                SetCursorPos(at.x, at.y);
-                std::thread::sleep(std::time::Duration::from_millis(45));
-                if GetForegroundWindow() == h
-                    && GetCursorPos(&mut cur) != 0
-                    && cur.x == at.x
-                    && cur.y == at.y
-                    && owns(h, at)
-                {
-                    pointer::send_mouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
-                    SetCursorPos(old.x, old.y);
+                    moved = Some(p);
                 }
             }
-        } else {
-            if GetForegroundWindow() == h
-                && GetCursorPos(&mut cur) != 0
-                && cur.x == p.x
-                && cur.y == p.y
-            {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if let Some(p) = moved {
+            let mut cur: POINT = zeroed();
+            if GetCursorPos(&mut cur) != 0 && cur.x == p.x && cur.y == p.y {
                 SetCursorPos(old.x, old.y);
             }
-            voice_event("qq_close_not_found", 0);
         }
     });
 }
@@ -348,7 +383,7 @@ impl App {
         }
         if !down && self.field.qq.held.is_some_and(|v| v.1 == k) {
             let (origin, _, start, _) = self.field.qq.held.take().unwrap();
-            if origin == h && k == 7 && self.qq_enabled(h, k) && player(h as HWND) {
+            if origin == h && k == 7 && self.qq_enabled(h, k) && player(playback_root(h as HWND)) {
                 if start.elapsed().as_millis() >= 800 {
                     self.field.qq.pipe = None;
                     self.field.qq.side = false;
@@ -365,7 +400,7 @@ impl App {
         if !self.qq_enabled(h, k) {
             return false;
         }
-        let w = h as HWND;
+        let w = playback_root(h as HWND);
         let main = home(w);
         if !main && !player(w) {
             return false;
@@ -408,10 +443,6 @@ impl App {
             nav.held = None;
         }
         if main && k == 8 {
-            if down {
-                nav.held = None;
-                nav.key(&self.path, h, 8);
-            }
             return true;
         }
         if main && k == 7 && nav.pipe.is_some() {
@@ -453,7 +484,8 @@ impl App {
                 nav.held = None;
                 nav.pipe = None;
                 if nav.side {
-                    nav.key(&self.path, h, 8);
+                    activate_playback(h as HWND);
+                    nav.key(&self.path, w as usize, 8);
                 }
                 if !self.prefs.hide_osd {
                     view::osd::notice(if nav.side {
@@ -467,7 +499,7 @@ impl App {
         }
         if !main && nav.side && k <= 4 {
             if down {
-                nav.key(&self.path, h, k);
+                nav.key(&self.path, w as usize, k);
                 if k < 4 {
                     nav.held = Some((
                         h,
@@ -497,7 +529,10 @@ impl App {
                 || !self.pressed.contains(&self.c.codes[k])
             {
                 self.field.qq.held = None;
-            } else if k == 7 && start.elapsed().as_millis() >= 800 && player(h as HWND) {
+            } else if k == 7
+                && start.elapsed().as_millis() >= 800
+                && player(playback_root(h as HWND))
+            {
                 self.field.qq.held = None;
                 self.field.qq.pipe = None;
                 self.field.qq.side = false;

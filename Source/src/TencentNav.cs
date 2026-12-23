@@ -355,9 +355,30 @@ partial class MiVoice {
         }
         bool player,header,ranges;
         Rectangle clockButton;
+        [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
+        // Focus only a newly opened QQLive player, never another foreground app.
+        void AwaitPlayer(){
+            int pid;GetWindowThreadProcessId(target,out pid);
+            for(int i=0;i<24;i++){
+                System.Threading.Thread.Sleep(50);
+                var fg=GetForegroundWindow();
+                if(fg==target)continue;
+                int other;GetWindowThreadProcessId(fg,out other);
+                if(pid!=other)return;
+                var owner=GetWindow(fg,4);
+                if(owner==IntPtr.Zero||owner==target||!IsWindowVisible(owner))return;
+                GetWindowThreadProcessId(owner,out other);
+                if(pid!=other)return;
+                var info=A.FromHandle(owner).Current;
+                if(info.ClassName=="EVO_WidgetWin_0"&&info.Name=="腾讯视频"&&info.BoundingRectangle.Width>=600&&info.BoundingRectangle.Height>=280&&GetForegroundWindow()==fg)
+                    SetForegroundWindow(owner);
+                return;
+            }
+        }
         Rectangle FindHistory(){
             int radius=D(7);
-            for(int y=D(21);y<=D(31);y++)
+            for(int y=D(24);y<=D(28);y++)
             for(int x=width-D(415);x<=width-D(340);x++){
                 int score=0;
                 for(int i=0;i<16;i++){
@@ -540,9 +561,9 @@ partial class MiVoice {
             if(GetAncestor(WindowFromPoint(p),2)!=target)return false;
             var old=Cursor.Position;
             try{
-                Cursor.Position=p;System.Threading.Thread.Sleep(28);
+                Cursor.Position=p;System.Threading.Thread.Sleep(header?45:28);
                 if(GetForegroundWindow()!=target||Window()!=bounds||Cursor.Position!=p||GetAncestor(WindowFromPoint(p),2)!=target)return false;
-                mouse_event(6,0,0,0,UIntPtr.Zero);
+                mouse_event(6,0,0,0,UIntPtr.Zero);if(header)System.Threading.Thread.Sleep(90);
             }finally{if(Cursor.Position==p)Cursor.Position=old;}
             dirty=true;age.Restart();return true;
         }
@@ -603,15 +624,12 @@ partial class MiVoice {
         void Key(int k){
             if(GetForegroundWindow()!=target){Close();return;}
             long idleGap=idle.ElapsedMilliseconds;idle.Restart();
-            if(!player&&!grid&&k==8){
-                if((age.ElapsedMilliseconds>600&&!RefreshLayout())||clockButton.IsEmpty){Close();return;}
-                header=true;Mark();return;
-            }
             if(header){
                 if(k==4&&Visible){
                     var prior=clockButton;
-                    if(!RefreshLayout()||!clockButton.Contains(prior.Left+prior.Width/2,prior.Top+prior.Height/2)||!ClickItem()){Close();return;}
-                    Hide();System.Threading.Thread.Sleep(600);
+                    if(!RefreshLayout()||!clockButton.Contains(prior.Left+prior.Width/2,prior.Top+prior.Height/2)){Close();return;}
+                    if(!ClickItem())return;
+                    Hide();System.Threading.Thread.Sleep(580);
                     if(GetForegroundWindow()!=target||!RefreshLayout()){Close();return;}
                     row=rows.FindIndex(t=>t[0].Height>D(65));col=0;insideRow=false;
                 }else if(k==1){row=rows.Count>0?0:-1;col=0;insideRow=false;}
@@ -659,7 +677,7 @@ partial class MiVoice {
                                     Mark();
                                 }else Close();
                             }
-                        }else {ClickItem();Hide();}
+                        }else {if(ClickItem()){Hide();if(!Episodes())AwaitPlayer();}}
                     }else Mark();
                 }
                 return;
@@ -691,7 +709,7 @@ partial class MiVoice {
                     int next=row+(k==0?-1:1);
                     if(next>=0&&next<rows.Count){
                         MoveRow(next);
-                    }else if(!grid)ScrollRows(k==0?1:-1);
+                    }else if(!player&&!grid&&k==0&&!clockButton.IsEmpty){header=true;}else if(!grid)ScrollRows(k==0?1:-1);
                 }
             }
             Mark();
