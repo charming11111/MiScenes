@@ -1,8 +1,8 @@
-# MiScenes · 0.9 Beta 2
+# MiScenes · 0.10 Beta 1
 
-**0.9 Beta 2 测试版** · 在「设置 → 入门」搜索映射、检查全局覆盖冲突。组合操作支持按窗口标题判断、等待和录制相对点击，运行时按遥控器返回键可中止后续步骤。新增深色编辑器，重复启动可唤回已运行的主窗口。
+**0.10 Beta 1 测试版** · 新增 Codex 常用指令，按 OK 插入草稿。语音发送前核对当前对话，映射搜索可检查重复动作。调整内置场景按键并完善收音诊断。
 
-**0.9 Beta 2** · Open Settings → Getting Started (设置 → 入门) to search mappings and identify global overrides. Workflows can wait for a window title, branch on it and replay window-relative clicks. Press Back to cancel pending steps. Editors now support dark mode, and reopening the same build restores the running window.
+**0.10 Beta 1** · Insert reusable Codex prompts without sending, check the conversation before voice submission and find duplicate mappings. Updated built-in remote shortcuts and voice diagnostics.
 
 [历史版本 / All releases](https://github.com/charming11111/MiScenes/releases)
 
@@ -25,10 +25,10 @@ Voice cues play through the default speakers. Keep CABLE Input and CABLE Output 
 
 | 版本 | 适合谁 |
 | --- | --- |
-| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.9-beta.2/MiScenes-Setup-0.9-beta.2-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
-| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.9-beta.2/MiScenes-Single-0.9-beta.2-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
+| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.10-beta.1/MiScenes-Setup-0.10-beta.1-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
+| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.10-beta.1/MiScenes-Single-0.10-beta.1-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
 
-只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.9-beta.2)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
+只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.10-beta.1)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
 
 ![MiScenes 深色界面，添加场景菜单](docs/add-menu.png)
 
@@ -57,7 +57,7 @@ MiScenes maps the 12 buttons of a compatible Xiaomi Bluetooth voice remote to Wi
 
 **Compatibility first.** Only the unit identified at the top has been tested. In Device Manager, open the Bluetooth HID device, choose Properties → Details → Device instance path, and compare the VID, PID and revision. A matching name or case does not guarantee compatibility. Other firmware versions and ARM64 are untested.
 
-1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.9-beta.2/MiScenes-Setup-0.9-beta.2-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.9-beta.2/MiScenes-Single-0.9-beta.2-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
+1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.10-beta.1/MiScenes-Setup-0.10-beta.1-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.10-beta.1/MiScenes-Single-0.10-beta.1-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
 2. Pair in Windows Bluetooth settings, wake the remote and confirm the matching device in MiScenes. Allow the original Quarbor installer to bind only that remote. Driver installation may require administrator approval.
 3. For push-to-talk, install [VB-CABLE](https://vb-audio.com/Cable/) separately. Button mapping works without it. The included mSBC decoder needs no FFmpeg. Hold the microphone button in Codex, release to stop, then check the transcript before tapping to send.
 4. Select a remote button, choose single, double or long press, then click 录制映射. Record one keyboard shortcut, mouse button or scroll direction in the capture area. Preview before saving. Use 启动应用 to pick an installed or running app or type an EXE path. Choose 组合操作 to chain actions, reuse the previous desktop app, reorder or disable steps, and test individual steps or the entire sequence. Global bindings override the same gesture across scenes. Tests perform real actions. Only import trusted configurations.
