@@ -413,7 +413,7 @@ impl App {
                         h,
                         k,
                         Instant::now(),
-                        Instant::now() + std::time::Duration::from_millis(340),
+                        Instant::now() + std::time::Duration::from_millis(270),
                     ));
                     SetTimer(self.h, PULSE, 25, None);
                 }
@@ -512,10 +512,10 @@ impl App {
                     k,
                     start,
                     Instant::now()
-                        + std::time::Duration::from_millis(if start.elapsed().as_millis() > 950 {
-                            95
+                        + std::time::Duration::from_millis(if start.elapsed().as_millis() > 720 {
+                            60
                         } else {
-                            150
+                            90
                         }),
                 ));
             } else if k < 4 && Instant::now() >= next {

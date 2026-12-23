@@ -127,6 +127,44 @@ partial class MiVoice {
                 rows.Add(list);y=hi;
             }
         }
+        // Feed cards have a continuous background below their thumbnails.
+        // Match repeated spans across many scanlines, including three-column feeds.
+        void FeedRows(){
+            int step=Math.Max(2,D(3)), left=D(190), gap=D(8);
+            if(width<left+3*D(90))return;
+            for(int y=D(66);y<height;y+=step){
+                int start=-1,last=-1;
+                var spans=new List<Rectangle>();
+                for(int x=left;x<width;x+=2){
+                    if(diff(x,y,left-x,0)<=5)continue;
+                    if(start>=0 && x-last>gap){
+                        if(last-start>D(90))spans.Add(new Rectangle(start,y,last-start,step));
+                        start=-1;
+                    }
+                    if(start<0)start=x;
+                    last=x;
+                }
+                if(start>=0&&last-start>D(90))spans.Add(new Rectangle(start,y,last-start,step));
+                if(spans.Count<3||spans[0].Left>width/3||width-last>D(85))continue;
+                int w=spans[0].Width;
+                if(spans.Any(r=>Math.Abs(r.Width-w)>D(9)))continue;
+                int pitch=spans[1].Left-spans[0].Left;
+                if(spans.Where((r,i)=>Math.Abs(r.Left-spans[0].Left-i*pitch)>D(8)).Any())continue;
+                // A blank strip across the entire row separates adjacent cards.
+                Func<int,bool> blank=j=>{
+                    int hits=0;
+                    for(int x=left;x<last;x+=step)
+                        if(diff(x,j,left-x,0)>6&&++hits>5)return false;
+                    return true;
+                };
+                int top=y,end=y;
+                while(top>D(60)&&(!blank(top-1)||!blank(top-3)))top--;
+                while(end<height&&(!blank(end)||(end+2<height&&!blank(end+2))))end++;
+                if(end-top<w*0.33||end-top>w*1.85)continue;
+                rows.Add(spans.Select(r=>new Rectangle(r.X,top,r.Width,end-top)).ToList());
+                y=end;
+            }
+        }
         Rectangle Window(){
             var r=A.FromHandle(target).Current.BoundingRectangle;
             return new Rectangle((int)r.Left,(int)r.Top,(int)r.Width,(int)r.Height);
@@ -245,12 +283,12 @@ partial class MiVoice {
                 var bits=b.LockBits(new Rectangle(0,0,width,height),System.Drawing.Imaging.ImageLockMode.ReadOnly,b.PixelFormat);
                 try{data=new byte[bits.Stride*height];Marshal.Copy(bits.Scan0,data,0,data.Length);}finally{b.UnlockBits(bits);}
             }
-            try{more.Clear();if(grid)GridRows();else{Rail();Results();if(rows.Count==0)Cards();}}finally{data=null;}
+            try{more.Clear();if(grid)GridRows();else{Rail();Results();if(rows.Count==0)Cards();if(rows.Count==0)FeedRows();}}finally{data=null;}
             return side.Count>0||rows.Count>0;
         }
         protected override bool ShowWithoutActivation{get{return true;}}
-        protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x080800A0;return p;}}
-        TencentNav(IntPtr h){target=h;FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;BackColor=Color.FromArgb(32,133,255);}
+        protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x080000A8;return p;}}
+        TencentNav(IntPtr h){target=h;FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;BackColor=Color.FromArgb(40,159,255);}
         public static int Run(IntPtr h,bool test){
             int pid;GetWindowThreadProcessId(h,out pid);
             using(var p=Process.GetProcessById(pid))if(!p.ProcessName.Equals("QQLive",StringComparison.OrdinalIgnoreCase))return 16;
@@ -276,6 +314,7 @@ partial class MiVoice {
             if(row>=rows.Count||col>=rows[row].Count)return Rectangle.Empty;
             return rows[row][col];
         }
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after,int x,int y,int w,int size,uint flags);
         void Mark(){
             var r=Frame();if(r.IsEmpty){Hide();return;}
             r.Offset(bounds.Location);r.Inflate(3,3);
@@ -285,6 +324,8 @@ partial class MiVoice {
             area.Exclude(new Rectangle(border,border,Width-2*border,Height-2*border));
             var old=Region;Region=area;if(old!=null)old.Dispose();
             if(!Visible)Show();
+            SetWindowPos(Handle,new IntPtr(-1),r.X,r.Y,r.Width,r.Height,0x50);
+            Refresh();
         }
         bool RefreshLayout(){
             if(!Scan()){row=-1;col=0;return false;}
