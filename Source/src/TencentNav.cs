@@ -206,14 +206,45 @@ partial class MiVoice {
         // Rounded category buttons share solid top and bottom bands,
         // even when the label, colour and width vary between channels.
         readonly HashSet<Rectangle> categories=new HashSet<Rectangle>();
+        // Short-video mode has a portrait playlist next to an embedded player.
+        // Confirm the rail/background seam and a repeated thumbnail pitch.
+        bool playlist;
+        void Playlist(){
+            int x=width-D(332),w=D(145),pitch=D(94),top=-1,empty=0;
+            if(x<width/2)return;
+            int seam=0;
+            for(int y=D(95);y<height-D(90);y+=D(10)){
+                if(diff(x-D(24),y,-3,0)>8&&G(x-D(20),y)<40)seam++;
+            }
+            if(seam<8)return;
+            var list=new List<Rectangle>();
+            for(int y=D(114);y<height;y++){
+                int hits=0;
+                for(int j=D(6);j<w-D(5);j+=5)
+                    if(diff(x+j,y,-j-D(6),0)>8)hits++;
+                if(hits>w/14){if(top<0)top=y;empty=0;continue;}
+                if(++empty<3||top<0)continue;
+                int size=y-empty+1-top;
+                if(size>D(67)&&size<D(88))list.Add(new Rectangle(x,top,width-x-D(18),size));
+                top=-1;
+            }
+            if(list.Count<2||!list.Skip(1).Where((r,i)=>Math.Abs(r.Top-list[i].Top-pitch)<=D(4)).Any())return;
+            playlist=true;
+            rows.Clear();
+            if(Math.Abs(list[0].Top-D(191))<D(6)){
+                int tabs=list[0].Top-D(44);
+                rows.Add(new List<Rectangle>{new Rectangle(x,tabs,D(68),D(30)),new Rectangle(x+D(80),tabs,D(72),D(30))});
+            }
+            foreach(var item in list)rows.Add(new List<Rectangle>{item});
+        }
         void Categories(){
             int h=D(40),pad=D(6);
-            for(int y=D(65);y<height-h;y+=Math.Max(2,D(2))){
+            for(int y=D(65);y+1<height-h;y+=Math.Max(2,D(2))){
                 var line=new List<Rectangle>();
                 int start=-1;
                 for(int x=D(165);x<width;x++){
                     int v=G(x,y+pad);
-                    if(v>=32&&v<=66&&diff(x,y+pad,0,h-2*pad)<=3
+                    if(v>=24&&v<=72&&diff(x,y+pad,0,h-2*pad)<=3
                         &&diff(x,y+pad,0,-pad-2)>6&&diff(x,y+pad,0,h-pad+1)>6){
                         if(start<0)start=x;
                         continue;
@@ -224,7 +255,7 @@ partial class MiVoice {
                         while(l>1&&start-l<pad*2&&diff(start,y+pad,l-start,mid-y-pad)<5)l--;
                         while(r<width-1&&r-x<pad*2&&diff(x-1,y+pad,r-x+1,mid-y-pad)<5)r++;
                         int text=0;
-                        for(int i=start;i<x;i++)if(G(i,mid)>90)text++;
+                        for(int i=start;i<x;i++)if(G(i,mid)>G(start,y+pad)+22)text++;
                         if(text>=3)line.Add(new Rectangle(l+1,y,r-l-1,h));
                     }
                     start=-1;
@@ -421,7 +452,38 @@ partial class MiVoice {
             }
             return Rectangle.Empty;
         }
+        // A day in History may contain just one item. Look for the same
+        // image boundaries as a confirmed full row, stopping at empty cells.
+        void PartialRows(){
+            var model=rows.FirstOrDefault(t=>t.Count>=4&&t[0].Left<D(235)&&t[0].Width>D(110)
+                &&t[0].Height>t[0].Width*0.49&&t[0].Height<t[0].Width*0.64);
+            if(model==null)return;
+            int w=model[0].Width;
+            Func<Rectangle,int,bool> image=(r,y)=>{
+                if(r.Right+6>=width||r.Left<8||diff(r.Left-7,y,r.Width+13,0)>7)return false;
+                int hits=0;
+                for(int x=r.Left+9;x<r.Right-8;x+=8)
+                    if(diff(x,y,r.Left-7-x,0)>12)hits++;
+                return hits>w/27;
+            };
+            int start=-1;
+            for(int y=D(80);y<height;y+=3){
+                if(image(model[0],y)||start>=0&&y+6<height&&(image(model[0],y+3)||image(model[0],y+6))){if(start<0)start=y;continue;}
+                int top=start;start=-1;
+                if(top<0||y-top<w*0.50||y-top>w*0.61||rows.Any(t=>t[0].Top<y&&t[0].Bottom>top))continue;
+                var extra=new List<Rectangle>();
+                foreach(var tile in model){
+                    int n=0;
+                    for(int j=top+5;j<y-4;j+=6)if(image(tile,j))n++;
+                    if(n*6<(y-top)*0.72)break;
+                    extra.Add(new Rectangle(tile.X,top,w,y-top));
+                }
+                if(extra.Count>0)rows.Add(extra);
+            }
+            rows.Sort((a,b)=>a[0].Top.CompareTo(b[0].Top));
+        }
         void CompleteRows(){
+            PartialRows();
             // Only fill an omitted thumbnail when an adjacent grid confirms
             // its column and the gap contains image data at that position.
             foreach(var line in rows){
@@ -439,6 +501,43 @@ partial class MiVoice {
                 }
                 line.Sort((a,b)=>a.Left.CompareTo(b.Left));
             }
+        }
+        bool channelPage;
+        void ChannelIcons(){
+            // A channel tile has a small bright icon over a label. Discover row
+            // offsets independently: grouped rows start after the section title.
+            int start=D(210),pitch=D(120),h=D(22);
+            var found=new List<List<Rectangle>>();
+            List<Rectangle> best=null;int until=0;
+            for(int y=D(64);y<height-D(51);y++){
+                if(best!=null&&y>until){found.Add(best);best=null;y+=D(55);continue;}
+                var line=new List<Rectangle>();
+                int left=-1,last=-1;
+                for(int i=start;i<=width;i++){
+                    bool ink=false;
+                    if(i<width)for(int j=y;j<y+h;j+=3)if(G(i,j)>110){ink=true;break;}
+                    if(ink){if(left<0)left=i;last=i;}
+                    if(left<0||(i-last<D(6)&&i<width))continue;
+                    int mid=(left+last)/2,w=last-left+1;
+                    left=-1;
+                    if(w<D(12)||w>D(26)||mid<D(254)||mid+pitch/2>width)continue;
+                    int above=0,label=0,head=0;
+                    for(int u=mid-D(19);u<=mid+D(19);u++){
+                        if(G(u,y-D(6))>90)above++;if(G(u,y+D(7))>95)head++;
+                        for(int j=y+D(31);j<y+D(47);j+=2)if(G(u,j)>105)label++;
+                    }
+                    if(head==0||above>1||label<9)continue;
+                    if(line.Count>0&&Math.Abs((mid-line.Last().Left-D(50)+pitch/2)%pitch-pitch/2)>D(6))continue;
+                    line.Add(new Rectangle(mid-D(50),y-D(6),D(100),D(57)));
+                }
+                if(line.Count<2)continue;
+                if(best==null){best=line;until=y+D(10);}
+                if(line.Count>=best.Count)best=line;
+                if(y<until)continue;
+                found.Add(best);best=null;y+=D(60);
+            }
+            if(best!=null)found.Add(best);
+            if(found.Count>=2&&found.Any(r=>r.Count>=3)){channelPage=true;rows.AddRange(found);}
         }
         void PlayerRows(){
             // Infer the list inset from the panel/background boundary.
@@ -509,8 +608,23 @@ partial class MiVoice {
                 if(n>15){if(top<0)top=y;quiet=0;continue;}
                 if(++quiet<3&&y<height)continue;
                 int end=y-quiet+1;
-                if(top>=0&&end-top>=D(29)&&end-top<D(85))
-                    rows.Add(new List<Rectangle>{new Rectangle(x,top,right-x,end-top)});
+                if(top>=0&&end-top>=D(29)&&end-top<D(85)){
+                    // Drama grids and thumbnail lists share the same panel. Require
+                    // repeated square tiles separated by panel-coloured gutters.
+                    var cells=new List<Rectangle>();
+                    int pad=D(5),gap=D(8),span=(right-x+gap)/5;
+                    for(int c=0;c<5;c++){
+                        int left=x+(right-x+gap)*c/5,w=span-gap;
+                        int probe=top+pad;
+                        if(diff(left+pad,probe,x-D(4)-left-pad,0)<10
+                            ||diff(left+w-pad,probe,x-D(4)-left-w+pad,0)<10
+                            ||diff(left-gap/2,probe,x-D(4)-left+gap/2,0)>5)break;
+                        cells.Add(new Rectangle(left,top,w,end-top));
+                    }
+                    bool prior=rows.Count>0&&rows.Last().Count==5&&rows.Last()[0].Width==span-gap;
+                    if(cells.Count>=3||(prior&&cells.Count>0))rows.Add(cells);
+                    else rows.Add(new List<Rectangle>{new Rectangle(x,top,right-x,end-top)});
+                }
                 top=-1;
             }
         }
@@ -526,7 +640,7 @@ partial class MiVoice {
                 var bits=b.LockBits(new Rectangle(0,0,width,height),System.Drawing.Imaging.ImageLockMode.ReadOnly,b.PixelFormat);
                 try{data=new byte[bits.Stride*height];Marshal.Copy(bits.Scan0,data,0,data.Length);}finally{b.UnlockBits(bits);}
             }
-            try{SampleRows();categories.Clear();more.Clear();if(player)PlayerRows();else if(grid)GridRows();else{clockButton=FindHistory();Rail();Results();Cards();if(!searchLayout){FeedRows();Categories();}CompleteRows();}}finally{data=null;}
+            try{channelPage=false;playlist=false;SampleRows();categories.Clear();more.Clear();if(player)PlayerRows();else if(grid)GridRows();else{clockButton=FindHistory();Rail();Results();Cards();if(!searchLayout){FeedRows();Categories();Playlist();}CompleteRows();if(rows.Count==0&&side.Count>0)ChannelIcons();}}finally{data=null;}
             return side.Count>0||rows.Count>0;
         }
         protected override bool ShowWithoutActivation{get{return true;}}
@@ -641,6 +755,7 @@ partial class MiVoice {
 
             scrollFinished=Stopwatch.GetTimestamp();
             int delta=Displacement(before,direction);
+            if(direction>0&&delta==0&&!player&&!playlist&&!clockButton.IsEmpty){header=true;return true;}
             int edge=direction<0?rect.Bottom+delta:rect.Top+delta;
             // Choose the adjacent row, even if several rows entered the viewport.
             int next=direction<0?rows.FindIndex(line=>line[0].Top>=edge-5)
@@ -654,6 +769,7 @@ partial class MiVoice {
             if(GetForegroundWindow()!=target){Close();return;}
             long idleGap=idle.ElapsedMilliseconds;idle.Restart();
             if(header){
+                if(!Visible){if(RefreshLayout()&&!clockButton.IsEmpty)Mark();else Close();return;}
                 if(k==4&&Visible){
                     var prior=clockButton;
                     if(!RefreshLayout()||!clockButton.Contains(prior.Left+prior.Width/2,prior.Top+prior.Height/2)){Close();return;}
@@ -696,7 +812,7 @@ partial class MiVoice {
                     if(RefreshLayout()&&row>=0&&Selected().Contains(old.Left+old.Width/2,old.Top+old.Height/2)
                         && Math.Abs(Selected().Width-old.Width)<old.Width/4){
                         if(more.Contains(Selected())){HoverMore(Selected());Mark();}
-                        else if(player){
+                        else if(player||playlist){
                             if(ClickItem()){
                                 System.Threading.Thread.Sleep(280);
                                 bool wasRange=ranges;
@@ -706,7 +822,10 @@ partial class MiVoice {
                                     Mark();
                                 }else Close();
                             }
-                        }else {if(ClickItem()){Hide();if(!Episodes())AwaitPlayer();}}
+                        }else if(ClickItem()){
+                            if(channelPage){Close();return;}
+                            Hide();if(!Episodes())AwaitPlayer();
+                        }
                     }else Mark();
                 }
                 return;
@@ -738,7 +857,7 @@ partial class MiVoice {
                     int next=row+(k==0?-1:1);
                     if(next>=0&&next<rows.Count){
                         MoveRow(next);
-                    }else if(!player&&!grid&&k==0&&!clockButton.IsEmpty){header=true;}else if(!grid)ScrollRows(k==0?1:-1);
+                    }else if(!grid)ScrollRows(k==0?1:-1);
                 }
             }
             Mark();
