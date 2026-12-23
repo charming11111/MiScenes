@@ -48,6 +48,7 @@ internal static class VoiceHealth {
         lines.Add("启动至首段音频 "+a("launchToPcmMs")+" ms    调用听写 "+a("invokeMs")+" ms    开始音请求 "+a("cueRequestMs")+" ms");
         lines.Add("松开至排空 "+a("drainMs")+" ms    停止听写 "+a("stopMs")+" ms    结束音请求 "+a("endSignalMs")+" ms");
         lines.Add("峰值 "+a("peak")+" / 32768    削波采样 "+a("clipped")+"    音量范围 P10–P90   "+a("p10dB")+" 到 "+a("p90dB")+" dBFS");
+        lines.Add("听写诊断    "+LocalVoice.Last());
         return String.Join(Environment.NewLine,lines);
     }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();

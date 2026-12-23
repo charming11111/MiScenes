@@ -1089,7 +1089,7 @@ impl App {
         }
         self.refresh();
         if self.blocked {
-            self.text(18, "未匹配应用 · 音量键调音量，菜单键静音")
+            self.text(18, "未匹配应用 · 音量键调音量，菜单键播放暂停")
         } else if self.c.auto {
             self.text(
                 18,
@@ -1177,7 +1177,7 @@ impl App {
         if self.blocked
             && !self.c.global[idx].contains(&a)
             && self.c.auto
-            && !(self.direct && matches!(idx, 8..=10) && matches!(a, 6..=8))
+            && !(self.direct && matches!(idx, 8..=10) && matches!(a, 6..=8|15))
         {
             return;
         }
@@ -2086,6 +2086,10 @@ fn main() {
                 alert(nil(), &e.to_string());
                 return;
             }
+        }
+        if use_q && !c.distinct_keys {
+            c.distinct_defaults();
+            if let Err(e)=c.save(&path){alert(nil(),&e.to_string());return;}
         }
         let prefs =
             settings::Prefs::load(&path.with_file_name("settings.json")).unwrap_or_else(|e| {

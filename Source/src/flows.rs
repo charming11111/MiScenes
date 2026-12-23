@@ -158,7 +158,7 @@ impl App{
     }
     pub(super) unsafe fn find_mappings(&mut self){
         if editing(){return}
-        let data=mapping_index(&self.c);
+        let data=mapping_index(&self.c,self.direct);
         EDITING.store(true,Ordering::Release);
         EnableWindow(self.h,0);
         self.flow_process(vec!["--flow-find".into()],data.to_string(),None);
@@ -287,15 +287,21 @@ fn flow_compatibility(){
     assert_eq!(f,serde_json::from_slice(&serde_json::to_vec(&f).unwrap()).unwrap());
 }
 
-fn mapping_index(c:&Config)->serde_json::Value {
+fn mapping_index(c:&Config,direct:bool)->serde_json::Value {
     let mut rows=Vec::new();
     for scene in &c.scenes {
+        let power=direct&&scene.keys[11]==[0;3]&&c.global[11]==[0;3];
+        let effective=|i:usize,j:usize| if power&&i==11&&j==0 {8}
+            else if c.global[i][j]!=0{c.global[i][j]}else{scene.keys[i][j]};
         for (i,key) in KEYS.iter().enumerate(){
             for (j,gesture) in ["单击","双击","长按"].iter().enumerate(){
                 let a=scene.keys[i][j];let g=c.global[i][j];
-                if a==0 && g==0 {continue}
-                let note=if g==0 {String::new()}else if a!=0&&a!=g {format!("冲突 · 覆盖 {}",c.label(a))}else{"全局".to_string()};
-                rows.push([scene.name.clone(),key.to_string(),gesture.to_string(),c.label(if g==0{a}else{g}),note]);
+                let action=effective(i,j);
+                if action==0 {continue}
+                let mut note=if power&&i==11 {"默认".to_string()}else if g==0 {String::new()}else if a!=0&&a!=g {format!("冲突 · 覆盖 {}",c.label(a))}else{"全局".to_string()};
+                let same:Vec<_>=KEYS.iter().enumerate().filter(|(n,_)|*n!=i&&effective(*n,j)==action).map(|(_,k)|*k).collect();
+                if !same.is_empty(){note=format!("重复 · {} {}",same.join("、"),note);}
+                rows.push([scene.name.clone(),key.to_string(),gesture.to_string(),c.label(action),note]);
             }
         }
     }
@@ -306,7 +312,41 @@ fn mapping_conflicts(){
     let mut c=Config::default();
     c.scenes[0].keys[0][0]=1;
     c.global[0][0]=2;
-    let r=mapping_index(&c);
+    let r=mapping_index(&c,true);
     assert_eq!(r[0][3],c.label(2));
     assert!(r[0][4].as_str().unwrap().contains("冲突"));
+}
+
+#[test]
+fn detects_implicit_mute_and_keeps_hold_repeat(){
+    let mut c=Config::default();
+    c.scenes.truncate(1);
+    c.scenes[0].keys=[[0;3];12];
+    c.scenes[0].keys[5]=[8,0,0];
+    c.scenes[0].keys[2]=[4,0,4];
+    let r=mapping_index(&c,true);
+    let count=|v:&serde_json::Value|v.as_array().unwrap().iter().filter(|row|row[4].as_str().unwrap().starts_with("重复")).count();
+    assert_eq!(count(&r),2);
+    c.global[5][0]=23;
+    assert_eq!(count(&mapping_index(&c,true)),0);
+}
+
+#[test]
+fn migration_snapshot(){
+    let Some(dir)=std::env::var_os("MISCENES_MIGRATION_FIXTURE") else {return};
+    let path=std::path::PathBuf::from(dir);
+    let mut c:Config=serde_json::from_slice(&fs::read(path.join("before.json")).unwrap()).unwrap();
+    let original=c.clone();
+    c.distinct_defaults();
+    assert!(c.valid());
+    assert_eq!(c.global,original.global);
+    assert_eq!(c.codes,original.codes);
+    assert_eq!(c.selected,original.selected);
+    assert_eq!(c.auto,original.auto);
+    for (a,b) in c.scenes.iter().zip(&original.scenes){
+        assert_eq!(a.apps,b.apps);
+        if a.kind==Some(9)||a.kind.is_none(){assert_eq!(a,b);}
+    }
+    fs::write(path.join("after.json"),serde_json::to_vec_pretty(&c).unwrap()).unwrap();
+    fs::write(path.join("rows.json"),serde_json::to_vec_pretty(&mapping_index(&c,true)).unwrap()).unwrap();
 }

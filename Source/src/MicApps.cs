@@ -6,7 +6,7 @@ using System.Diagnostics;
 using System.Windows.Forms;
 using System.Collections.Generic;
 
-internal static class MicApps {
+internal static partial class MicApps {
     static readonly string file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"mic-apps.txt");
     static Dictionary<string,VoiceRoute> Load(){
         var items=new Dictionary<string,VoiceRoute>(StringComparer.OrdinalIgnoreCase);
@@ -156,7 +156,7 @@ internal static class MicApps {
                 }catch(Exception ex){MessageBox.Show(f,ex.Message);}
             };
             var cables=new TabPage("  虚拟声卡  "){BackColor=Color.White};
-            tabs.TabPages.Add(cables);
+            tabs.TabPages.Add(cables);PlusTab(tabs);
             LabelAt(cables,"选择虚拟音频通道",24,16,690,35);
             var choices=AudioBridge.Pairs.Where(x=>x=="CABLE"||AudioBridge.Available(x)).ToArray();
             var device=Combo(cables,24,60,690,choices.Select(x=>x+" Input    →    "+x+" Output"+(x=="CABLE"?"   ·   推荐":"")).ToArray());

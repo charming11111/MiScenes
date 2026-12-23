@@ -80,7 +80,7 @@ pub fn browser_rule(exe: &str, kind: Option<usize>) -> Option<String> {
 }
 pub fn direct_fallback(idx: usize) -> [usize; 3] {
     match idx {
-        8 => [8, 0, 0],
+        8 => [15, 0, 0],
         9 => [6, 0, 0],
         10 => [7, 0, 0],
         _ => [0; 3],
@@ -803,7 +803,7 @@ fn scoped_rules_and_fallback() {
     assert!(browser_rule("notepad.exe", Some(0)).is_none());
     assert_eq!(
         [8, 9, 10].map(direct_fallback),
-        [[8, 0, 0], [6, 0, 0], [7, 0, 0]]
+        [[15, 0, 0], [6, 0, 0], [7, 0, 0]]
     );
     assert_eq!(direct_fallback(4), [0, 0, 0]);
 }
@@ -836,4 +836,44 @@ fn chat_controls() {
     assert_eq!(c.scenes[9].keys[1], [31, 0, 0]);
     assert_eq!(chat_keys(30), [VK_CONTROL, VK_PRIOR]);
     assert_eq!(chat_keys(31), [VK_CONTROL, VK_NEXT]);
+}
+
+impl Config {
+    // Only migrate complete legacy bindings once. A custom gesture protects the whole key.
+    pub fn distinct_defaults(&mut self) {
+        if self.distinct_keys {return;}
+        for s in &mut self.scenes {
+            let Some(k @ 0..=8) = s.kind else { continue };
+            if s.keys[11]!=[0;3] || self.global[11]!=[0;3] {continue;}
+            let mut replace=|index:usize,old,new| {
+                if self.global[index]==[0;3] && s.keys[index]==old {s.keys[index]=new;}
+            };
+            // Shift+F10 opens the focused control's context menu.
+            if k!=0 {replace(8,[8,0,0],[0x1479,0,0]);}
+            match k {
+                0 => replace(5,[8,19,18],[23,19,18]),
+                1|4 => {replace(5,[1,19,18],[23,19,18]);replace(4,[1,25,10],[1,25,0]);}
+                2 => replace(4,[12,11,23],[22,0,23]),
+                3 => replace(5,[15,19,18],[0x114f,19,18]),
+                5 => {replace(5,[15,19,18],[0x1146,19,18]);replace(4,[15,17,16],[15,0,0]);}
+                6 => replace(4,[0,0,10],[22,0,0]),
+                7 => replace(4,[12,11,0],[0x1146,0,0]),
+                8 => replace(4,[0,23,10],[22,23,0]),
+                _=>{}
+            }
+        }
+        self.distinct_keys=true;
+    }
+}
+#[test]
+fn migrate_scene_duplicates(){
+    let mut c=Config::default();c.upgrade();c.direct_upgrade();c.upgrade_author();
+    c.scenes[1].keys[5]=[1,16,18];
+    let original=c.scenes[1].keys[5];
+    c.distinct_defaults();
+    assert_eq!(c.scenes[0].keys[5],[23,19,18]);
+    assert_eq!(c.scenes[1].keys[5],original);
+    c.scenes[0].keys[5]=[8,19,18];
+    c.distinct_defaults();
+    assert_eq!(c.scenes[0].keys[5],[8,19,18]);
 }

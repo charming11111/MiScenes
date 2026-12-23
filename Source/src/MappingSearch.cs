@@ -66,10 +66,10 @@ internal static class StudioStyle {
         using(var f=new Form{Text="MiScenes · 映射搜索",AutoScroll=true,ClientSize=new Size(820,521),BackColor=Paper,ForeColor=Ink,
             StartPosition=FormStartPosition.CenterScreen,Font=new Font("Microsoft YaHei UI",10),MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog}){
             var box=new TextBox{Bounds=new Rectangle(22,52,602,32)};
-            var conflicts=new CheckBox{Bounds=new Rectangle(646,50,163,32),Text="仅看全局覆盖冲突"};
+            var conflicts=new CheckBox{Bounds=new Rectangle(646,50,163,32),Text="只看重复或冲突"};
             var list=new ListView{Bounds=new Rectangle(22,98,776,357),View=View.Details,FullRowSelect=true,MultiSelect=false,BorderStyle=BorderStyle.None,UseCompatibleStateImageBehavior=false};
             var status=new Label{Bounds=new Rectangle(22,471,775,35),ForeColor=Muted};
-            list.Columns.Add("场景",137);list.Columns.Add("按键",88);list.Columns.Add("手势",72);list.Columns.Add("映射动作",230);list.Columns.Add("全局优先级",218);
+            list.Columns.Add("场景",137);list.Columns.Add("按键",88);list.Columns.Add("手势",72);list.Columns.Add("映射动作",230);list.Columns.Add("重复与全局覆盖",218);
             f.Controls.AddRange(new Control[]{new Label{Bounds=new Rectangle(22,15,758,29),Text="搜索场景、实体键或动作名称    ·    选择一项查看完整映射"},box,conflicts,list,status});
             list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
             list.HideSelection=false;list.OwnerDraw=true;
@@ -91,9 +91,10 @@ internal static class StudioStyle {
             Action refresh=()=>{
                 list.BeginUpdate();list.Items.Clear();
                 foreach(var row in rows){
-                    if(conflicts.Checked&&!row[4].StartsWith("冲突"))continue;
+                    bool warning=row[4].StartsWith("冲突")||row[4].StartsWith("重复");
+                    if(conflicts.Checked&&!warning)continue;
                     if(String.Join(" ",row).IndexOf(box.Text.Trim(),StringComparison.OrdinalIgnoreCase)<0)continue;
-                    list.Items.Add(new ListViewItem(row){ForeColor=row[4].StartsWith("冲突")?(Dark?Color.SandyBrown:Color.Sienna):Ink});
+                    list.Items.Add(new ListViewItem(row){ForeColor=warning?(Dark?Color.SandyBrown:Color.Sienna):Ink});
                 }
                 list.EndUpdate();if(f.Visible)FitColumns(list);status.Text=list.Items.Count+" 项    ·    全局映射优先于同一手势的场景映射。修改请返回主界面选择实体键。";
             };

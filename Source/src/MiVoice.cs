@@ -4,7 +4,7 @@ using System.Threading;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using A=System.Windows.Automation.AutomationElement;
-class MiVoice {
+partial class MiVoice {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     static bool Match(string n,bool stop){
@@ -87,13 +87,14 @@ class MiVoice {
             position=items==null?-1:items.FindIndex(e=>(q?QuestionId(e):RowId(e))==key);
             tracked=position<0?null:items[position];
         }
+        readonly Stopwatch itemAge=Stopwatch.StartNew();
         protected override void WndProc(ref System.Windows.Forms.Message m){
             if(m.Msg==0x8051){
                 if(m.LParam!=ownerWindow||moving||unchecked((uint)(Environment.TickCount-GetMessageTime()))>65)return;
                 moving=true;
                 try{
                     if(GetForegroundWindow()!=ownerWindow||ReadMark(ownerWindow)!=token)return;
-                    if(items==null||token.StartsWith("q:"))LoadItems();
+                    if(items==null||token.StartsWith("q:")||itemAge.ElapsedMilliseconds>380){LoadItems();itemAge.Restart();}
                     int next=position+(m.WParam.ToInt32()==30?-1:1);
                     if(position<0||next<0||next>=items.Count)return;
                     var row=items[next];
@@ -382,6 +383,7 @@ class MiVoice {
     struct KeyInput{
         [FieldOffset(0)]public uint type;
         [FieldOffset(8)]public ushort key;
+        [FieldOffset(10)]public ushort scan;
         [FieldOffset(12)]public uint flags;
     }
     static bool Backspace(A edit,IntPtr h,bool repeat){
@@ -563,6 +565,7 @@ class MiVoice {
     static int DismissFailedRecording(A root,IntPtr h){
         bool blocked;var retry=Recovery(root,out blocked);
         if(!blocked)return 0;
+        LocalVoice.Health("未返回转写文本");
         if(retry==null)return 12;
         A close=null;
         var row=retry.Current.BoundingRectangle;
@@ -584,6 +587,10 @@ class MiVoice {
         if(mic==null||send==null||!Match(mic.Current.Name,false)||!send.Current.IsEnabled||!send.TryGetCurrentPattern(InvokePattern.Pattern,out action)||
             !Submit(send.Current.Name,popup)||GetForegroundWindow()!=h)return 8;
         if(Conversation(root)!=expected||GetForegroundWindow()!=h)return 4;
+        var prior=System.IO.File.ReadAllLines(VoicePath(h));
+        if(prior.Length!=2||prior[0]!=expected)return 4;
+        var editor=Editor(root,mic);
+        if(editor==null||prior[1]==""||RowId(editor)!=prior[1])return 4;
         if(timer.ElapsedMilliseconds>=5000||!send.Current.IsEnabled||!Submit(send.Current.Name,popup))return 8;
         ((InvokePattern)action).Invoke();return 0;
     }
@@ -768,7 +775,7 @@ class MiVoice {
             if(args[1]=="--probe-context"){var a=Conversation(root);Thread.Sleep(100);var b=Conversation(root);Console.WriteLine("known={0} stable={1}",a.Length>0,a==b);return a.Length>0&&a==b?0:4;}
             if(args[1]=="--probe"){Console.WriteLine("context={0} collapsed={1}",Conversation(root).Length>0,Collapsed(root));A send;var mic=Find(root,false,out send);Console.WriteLine("found={0} popup={1} editor={2}",mic!=null,popup,Editor(root,mic)!=null);return 0;}
             if(args[1]=="--confirm"||args[1]=="--panel"){
-            bool blocked;Recovery(root,out blocked);if(blocked)return 9;
+            bool blocked;Recovery(root,out blocked);if(blocked){LocalVoice.Health("未返回转写文本");return 9;}
             popup=args[1]=="--panel";
             var timer=Stopwatch.StartNew();
             var expected=System.IO.File.ReadAllLines(VoicePath(h))[0];
@@ -779,7 +786,7 @@ class MiVoice {
                 if(result!=8)return result;
                 Thread.Sleep(115);
             }
-            return 8;}
+            LocalVoice.Health("等待可发送的转写结果超时");return 8;}
             bool remote=args[1]=="--remote";
             if(!remote&&args[1]!="--hold")return 2;
             if(remote&&!MicApps.Allows(exe+".exe"))return 2;
@@ -789,6 +796,7 @@ class MiVoice {
                 if(GetForegroundWindow()!=h)return 2;
                 var uiRoot=System.Threading.Tasks.Task.Factory.StartNew(()=>A.FromHandle(h));
                 int result=bridge.Open(true,MicApps.Get(exe+".exe").Fixed);
+                if(result==12)LocalVoice.Health("没有有效音频帧");
                 playBuffered=true;
                 if(result!=0)return result;
                 root=uiRoot.Result;
@@ -801,8 +809,8 @@ class MiVoice {
             for(int attempt=0;;attempt++){
                 if(GetForegroundWindow()!=h||(remote?bridge.Cancelled:released.WaitOne(0)))return 2;
                 if(Invoke(root,h,false)){if(remote)bridge.Invoked();break;}
-                if(attempt==0){bool blocked;Recovery(root,out blocked);if(blocked)return 19;}
-                if(attempt>=7)return 3;
+                if(attempt==0){bool blocked;Recovery(root,out blocked);if(blocked){LocalVoice.Health("未返回转写文本");return 19;}}
+                if(attempt>=7){LocalVoice.Health("未定位听写按钮，请检查应用界面版本");return 3;}
                 if(remote)Thread.Sleep(120);else if(released.WaitOne(150))return 3;
             }
             using(var quiet=new QuietPlayback()){

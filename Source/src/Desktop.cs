@@ -61,7 +61,9 @@ internal partial class FlowWindow {
         return 0;
     }
     static int Desktop(IntPtr h,string[] labels,int mask=1,bool grid=false){
-        int result=0,sel=0;bool nav=false;
+        int result=0,sel=0;bool nav=false,commands=false;
+        var original=labels;var phrases=LocalVoice.Read("commands.txt").Take(9).ToArray();
+        string target="";bool codex=grid&&MiVoice.IsChatWindow(h);
         Item selected=null;var origin=Cursor.Position;
         var area=Screen.FromHandle(h).WorkingArea;
         if(!area.Contains(origin))origin=new Point(area.Left+area.Width/2,area.Top+area.Height/2);
@@ -75,23 +77,35 @@ internal partial class FlowWindow {
             win.Paint+=(s,e)=>{
                 if(nav){using(var pen=new Pen(blue,4))e.Graphics.DrawRectangle(pen,2,2,win.Width-5,win.Height-5);return;}
                 var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
-                TextRenderer.DrawText(e.Graphics,"MiScenes    ·    快捷操作",win.Font,new Rectangle(0,5,540,40),Color.White,flags);
+                TextRenderer.DrawText(e.Graphics,commands?"常用指令    ·    只插入草稿":"MiScenes    ·    快捷操作",win.Font,new Rectangle(0,5,540,40),Color.White,flags);
                 for(int i=0;i<labels.Length;i++){
                     var r=new Rectangle(18+(i%3)*170,50+(i/3)*70,162,62);
                     using(var brush=new SolidBrush(i==sel?blue:light))e.Graphics.FillRectangle(brush,r);
                     TextRenderer.DrawText(e.Graphics,labels[i],win.Font,r,Color.White,flags);
                 }
-                TextRenderer.DrawText(e.Graphics,"方向键选择     OK 确认     返回退出",win.Font,new Rectangle(0,257,540,37),Color.LightSteelBlue,flags);
+                TextRenderer.DrawText(e.Graphics,codex?"方向键选择    OK 确认    菜单切换指令    返回退出":"方向键选择     OK 确认     返回退出",win.Font,new Rectangle(0,257,540,37),Color.LightSteelBlue,flags);
             };
             var last=Stopwatch.StartNew();var refresh=Stopwatch.StartNew();
             timer.Tick+=(s,e)=>{
                 if(GetForegroundWindow()!=h||last.ElapsedMilliseconds>45000){win.Close();return;}
                 int k;if(!queue.TryDequeue(out k))k=-1;
                 if(k>=0)last.Restart();
+                if(k==8&&codex&&!nav){
+                    commands=!commands;sel=0;
+                    if(commands){
+                        target=MiVoice.SafeContext(h);
+                        labels=phrases.Length>0?phrases:new[]{"请先添加指令"};
+                    }else labels=original;
+                    win.Invalidate();return;
+                }
                 if(k==255||k==7||k==8||k==6){win.Close();return;}
                 if(!nav){
                     if(k>=0&&k<4){int next=sel+(k==0?-3:k==1?3:k==2?-1:1);if(next>=0&&next<labels.Length&&(k<2||next/3==sel/3))sel=next;win.Invalidate();}
                     if(k!=4)return;
+                    if(commands){
+                        result=sel<phrases.Length?MiVoice.Command(h,target,phrases[sel]):42;
+                        win.Close();return;
+                    }
                     if((mask&(1<<sel))==0){result=grid?30+sel:sel;win.Close();return;}
                     nav=true;win.BackColor=Color.Magenta;win.TransparencyKey=Color.Magenta;k=-1;win.Bounds=new Rectangle(-30000,-30000,12,12);
                 }

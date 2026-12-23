@@ -62,6 +62,9 @@ impl App{
                             a=>{if !send(a){self.operation_notice("操作未完成")}},
                         }
                     }
+                    41=>self.operation_notice("已插入指令 · 未发送"),
+                    42=>self.operation_notice("请确认原对话、输入框及选中文字"),
+
                     20|21=>self.operation_notice("控件不可用 · 可切换鼠标模式"),
                     _=>{}
                 }

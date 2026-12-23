@@ -105,6 +105,8 @@ pub struct Config {
     pub chat_nav: bool,
     #[serde(default)]
     pub folder_nav: bool,
+    #[serde(default)]
+    pub distinct_keys: bool,
     pub selected: usize,
     pub scenes: Vec<Scene>,
     pub codes: [u16; 12],
@@ -152,6 +154,7 @@ impl Default for Config {
             chat_play_ready: false,
             chat_nav: false,
             folder_nav: false,
+            distinct_keys: false,
             auto: true,
             smart_ready: false,
             calibrated: false,
