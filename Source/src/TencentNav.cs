@@ -301,6 +301,31 @@ partial class MiVoice {
             System.Threading.Thread.Sleep(150);
             if(!RefreshLayout())Close();
         }
+        // Announced titles have a reservation button instead of Play.
+        // Only expose the poster and preview tiles. Never activate the white CTA.
+        bool PreviewRow(int x,int cy){
+            int y=cy-D(68),left=x-D(184),top=cy-D(220);
+            if(left<D(145)||top<D(55)||x>=width-D(95))return false;
+            int bg=G(x-5,y);
+            if(bg>65||Math.Abs(G(left-5,top+D(25))-bg)>7)return false;
+            var line=new List<Rectangle>{new Rectangle(left,top,D(172),D(240))};
+            int a=x;
+            while(a<width-D(80)){
+                int start=a;
+                while(a<start+D(14)&&G(a,y-D(16))<bg+10)a++;
+                if(a>=start+D(14))break;
+                int end=a+1;
+                while(end<width-2&&G(end,y-D(16))>bg+9)end++;
+                if(end-a<D(75)||end-a>D(440))break;
+                int mid=(a+end)/2;
+                if(Math.Abs(G(mid,y+D(26))-bg)>7||Math.Abs(G(mid,y-D(26))-bg)>7||
+                    G(mid,y+D(16))<bg+10)break;
+                line.Add(new Rectangle(a,y-D(23),end-a,D(46)));
+                a=end+1;
+            }
+            if(line.Count<2)return false;
+            rows.Add(line);return true;
+        }
         void Results(){
             int last=-D(45);
             for(int y=D(120);y<height-D(23);y+=2){
@@ -309,13 +334,17 @@ partial class MiVoice {
                     int left=x;
                     while(x<width-2 && White(x,y))x++;
                     int w=x-left;
-                    if(w<D(86)||w>D(150))continue;
+                    if(w<D(86)||w>D(320))continue;
                     int mid=left+w/2;
                     if(y+D(42)>=height||!White(mid,y+D(34))||White(mid,y+D(42)))continue;
                     int cy=y+D(18);
                     int edge=left;
                     while(edge>2&&White(edge,cy))edge--;
                     if(edge<D(160))continue;
+                    if(w>D(150)){
+                        if(cy-last>=D(60)&&PreviewRow(edge,cy))last=cy;
+                        continue;
+                    }
                     int tx=edge+D(11);
                     while(tx<edge+D(32)&&White(tx,cy))tx++;
                     if(tx>=edge+D(32)||White(tx+D(5),cy)||White(tx+D(8),cy)

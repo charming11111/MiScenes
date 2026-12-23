@@ -127,7 +127,28 @@ partial class MiVoice {
     [System.Runtime.InteropServices.DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
     static bool QQBar(IntPtr h){
         var prev=SetThreadDpiAwarenessContext(new IntPtr(-4));
-        try{return QQPhysical(h);}finally{if(prev!=IntPtr.Zero)SetThreadDpiAwarenessContext(prev);}
+        try{
+            for(int attempt=0;attempt<3&&GetForegroundWindow()==h;attempt++){
+                if(attempt>0)Thread.Sleep(70);
+                try{if(QQPhysical(h))return true;}
+                catch(ElementNotAvailableException){SearchReport("qq transient control");}
+            }
+            return false;
+        }finally{if(prev!=IntPtr.Zero)SetThreadDpiAwarenessContext(prev);}
+    }
+    static bool QQFocused(IntPtr h,int pid,System.Windows.Rect window){
+        if(GetForegroundWindow()!=h)return false;
+        try{
+            var edit=A.FocusedElement;
+            if(edit==null)return false;
+            var e=edit.Current;
+            var box=e.BoundingRectangle;
+            return e.ProcessId==pid&&e.ControlType==ControlType.Edit&&e.HasKeyboardFocus
+                &&e.IsEnabled&&!e.IsPassword&&!e.IsOffscreen&&!box.IsEmpty
+                &&window.Contains(box)&&box.Width>window.Width*0.08
+                &&box.Top>=window.Top&&box.Bottom-window.Top<Math.Min(190,window.Height/4)
+                &&box.Left>window.Left+window.Width*0.07;
+        }catch(ElementNotAvailableException){return false;}
     }
     static bool QQPhysical(IntPtr h){
         int pid;GetWindowThreadProcessId(h,out pid);
@@ -135,6 +156,7 @@ partial class MiVoice {
         var w=A.FromHandle(h);
         var r=w.Current.BoundingRectangle;
         if(w.Current.ClassName!="EVO_WidgetWin_0"||GetWindow(h,4)==IntPtr.Zero||r.Width<650||r.Width>10000)return false;
+        if(QQFocused(h,pid,r))return true;
         int cx=0,cy=0,rad=0;
         using(var b=new System.Drawing.Bitmap((int)r.Width,144)){
             using(var g=System.Drawing.Graphics.FromImage(b)){
@@ -169,7 +191,7 @@ partial class MiVoice {
                 }
             }
         }
-        if(rad==0)return false;
+        if(rad==0){SearchReport("qq search lens missing");return false;}
         var at=new System.Drawing.Point((int)r.Left+cx-rad*10,(int)r.Top+cy);
         if(GetForegroundWindow()!=h||GetAncestor(WindowFromPoint(at),2)!=h||Control.MouseButtons!=MouseButtons.None)return false;
         var old=Cursor.Position;
@@ -178,10 +200,19 @@ partial class MiVoice {
             if(Cursor.Position!=at||GetForegroundWindow()!=h||GetAncestor(WindowFromPoint(at),2)!=h||w.Current.BoundingRectangle!=r)return false;
             mouse_event(6,0,0,0,UIntPtr.Zero);
         }finally{if(Cursor.Position==at)Cursor.Position=old;}
-        Thread.Sleep(120);return GetForegroundWindow()==h;
+        for(int i=0;i<12&&GetForegroundWindow()==h;i++){
+            Thread.Sleep(32);
+            if(QQFocused(h,pid,r)){
+                Thread.Sleep(32);
+                if(QQFocused(h,pid,r))return true;
+            }
+        }
+        SearchReport("qq search focus timeout");return false;
     }
     static int FieldVoice(IntPtr h,bool pc){
-        if(Environment.GetEnvironmentVariable("MI_QQ_SEARCH")=="1"&&!QQBar(h))return 16;
+        bool qq=Environment.GetEnvironmentVariable("MI_QQ_SEARCH")=="1";
+        if(qq&&!QQBar(h)){SearchReport("qq search unavailable");return 16;}
+        if(qq)SearchReport("qq search focused");
         var edit=A.FocusedElement;
         if(edit==null||edit.Current.IsPassword||!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h)return 16;
         var id=RowId(edit);
@@ -202,11 +233,11 @@ partial class MiVoice {
             }
             using(var quiet=new QuietPlayback())
             using(var language=new SearchLanguage(h)){
-                if(!SameField(h,id)||released.WaitOne(0))return 16;
+                if(!SameField(h,id)||released.WaitOne(0)){if(qq)SearchReport("qq focus changed or released");return 16;}
                 // The remote buffer is live. Play the cue while Windows attaches
                 // to the cable instead of serializing the two startup delays.
                 if(!pc)stream.BeforeDictation(true);
-                if(!SameField(h,id)||!Chord(72,false))return 16;
+                if(!SameField(h,id)||!Chord(72,false)){if(qq)SearchReport("qq dictation shortcut failed");return 16;}
                 int result=59;
                 try {
                     var clock=Stopwatch.StartNew();
