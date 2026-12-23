@@ -38,7 +38,7 @@ internal static partial class MicApps {
     static void PlusTab(TabControl tabs){
         var tab=new TabPage("  常用指令  "){BackColor=Color.White};tabs.TabPages.Add(tab);
         LabelAt(tab,"Codex 常用指令",22,12,600,36);
-        LabelAt(tab,"长按菜单打开快捷面板，再短按菜单进入指令。方向键选择，OK 插入草稿，返回退出。",22,54,700,54);
+        LabelAt(tab,"长按菜单打开快捷面板，再长按方向上进入指令。方向键选择，OK 插入草稿，返回退出。",22,54,700,54);
         var cmds=new TextBox{Multiline=true,AcceptsReturn=true,WordWrap=false,ScrollBars=ScrollBars.Both,Bounds=new Rectangle(22,116,694,192),Lines=LocalVoice.Read("commands.txt")};
         tab.Controls.Add(cmds);
         var status=LabelAt(tab,"每行一条，最多九条。可直接编辑、删行或剪切调整顺序。指令不会自动发送。",22,312,704,56);

@@ -21,6 +21,7 @@ internal sealed class SceneCenter : Form {
     public sealed class Model {
         public List<Row> apps {get;set;}
         public List<Tile> layout {get;set;}
+        public Tile[] launchers {get;set;}
         public List<Tile> defaults {get;set;}
         public List<Tile> options {get;set;}
         public bool automatic {get;set;}
@@ -65,7 +66,7 @@ internal sealed class SceneCenter : Form {
         FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;
         ClientSize=new Size(820,544);AutoScroll=true;
         TextAt(panel?"快捷面板":"应用适配中心",26,16,380,39,17,Ink,true);
-        TextAt(panel?"长按菜单打开，方向键选择，OK 执行。自定义的菜单长按动作优先。":
+        TextAt(panel?"上方选择页面，点击格子更换动作。长按方向键翻页，短按选择，OK 执行。":
             "关联应用或网站后，智能模式会自动选用场景。不会修改已有键位或麦克风设置。",28,57,770,26,9.5f,Muted);
         heading=TextAt("",350,100,442,32,13,Ink,true);
         detail=TextAt("",350,135,442,28,9,Muted);
@@ -154,54 +155,79 @@ internal sealed class SceneCenter : Form {
         preview.Text=row.scene<0?"当前未指定场景，沿用原有智能识别规则。\r\n\r\n网站按浏览器标题识别，优先于浏览器分类和进程规则。未识别的网站仍使用原规则。":
             String.Join("\r\n",data.keys[row.scene]);
     }
+    int page=1;
+    int Offset {get{return page*9;}}
+    string TileName(Tile t){
+        var n=t.id-0x3200;
+        if(n>=80&&n<=88)return data.launchers[n-80].name;
+        return t.name;
+    }
     void BuildGrid(){
+        data.launchers=LaunchGrid.Normalize(data.launchers);
+        if(data.layout.Count==9){data.layout.AddRange(data.defaults.Skip(9));}
+        var pages=Place(new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},308,19,213,34);
+        pages.Items.AddRange(new[]{"← 左页 · 自定义","中间 · 常用与模式","→ 右页 · 应用启动","↑ 上页 · 随应用变化","↓ 下页 · 影音控制"});
+        pages.SelectedIndex=1;
+        pages.SelectedIndexChanged+=(s,e)=>{page=pages.SelectedIndex;SelectCell(4);};
+        Btn("管理应用、网址和文件夹",540,16,248,38,true,()=>{
+            var edited=LaunchGrid.Edit(this,data.launchers);
+            if(edited!=null){data.launchers=edited;choice.Refresh();SelectCell(selected);summary.Text="启动页已编辑，点击保存设置生效";}
+        });
         enable.Text="启用长按菜单打开快捷面板";enable.Checked=!data.disabled;Place(enable,28,99,310,32);
         for(int i=0;i<9;i++){
             int slot=i;
             cells[i]=Btn("",28+(i%3)*99,149+(i/3)*88,92,80,false,()=>SelectCell(slot));
             cells[i].Font=new Font("Microsoft YaHei UI",9);
         }
+        choice.FormattingEnabled=true;
+        choice.Format+=(s,e)=>{
+            var t=e.ListItem as Tile;
+            if(t!=null&&t.id>=0x3200&&t.id<0x3200+109)e.Value=t.name+(TileName(t)==t.name?"":" · "+TileName(t));
+        };
         foreach(var t in data.options)choice.Items.Add(t);
         choice.SelectedIndexChanged+=(s,e)=>{
             if(loading||choice.SelectedIndex<0)return;
-            data.layout[selected]=(Tile)choice.SelectedItem;SelectCell(selected);
+            data.layout[Offset+selected]=(Tile)choice.SelectedItem;SelectCell(selected);
         };
         Btn("选择应用…",350,224,136,38,false,()=>{
             using(var p=new AppPicker("",true)){
                 if(p.ShowDialog(this)!=DialogResult.OK)return;
                 var name=Path.GetFileNameWithoutExtension(p.SelectedPath);
                 if(name.Length>30)name=name.Substring(0,char.IsHighSurrogate(name[29])?29:30);
-                data.layout[selected]=new Tile{id=0x3003,name=name,path=p.SelectedPath};SelectCell(selected);
+                data.layout[Offset+selected]=new Tile{id=0x3003,name=name,path=p.SelectedPath};SelectCell(selected);
             }
         });
-        Btn("恢复此格",498,224,124,38,false,()=>{data.layout[selected]=data.defaults[selected];SelectCell(selected);});
+        Btn("恢复此格",498,224,124,38,false,()=>{data.layout[Offset+selected]=data.defaults[Offset+selected];SelectCell(selected);});
         Btn("前移",632,224,72,38,false,()=>MoveCell(-1));
         Btn("后移",715,224,73,38,false,()=>MoveCell(1));
-        Btn("恢复默认布局",28,422,290,38,false,()=>{data.layout=data.defaults.ToList();SelectCell(0);});
+        Btn("恢复本页默认布局",28,422,290,38,false,()=>{for(int i=0;i<9;i++)data.layout[Offset+i]=data.defaults[Offset+i];SelectCell(4);});
         preview=Place(new TextBox{ReadOnly=true,Multiline=true,BackColor=Color.White,BorderStyle=BorderStyle.None,ForeColor=Ink},350,284,438,100);
-        TextAt("组合操作需先在键位编辑器中创建，随后可在上方列表选用。",350,396,438,64,9.5f,Muted);
-        SelectCell(0);
+        TextAt("启动项对应上方管理的九个目标。随应用项跟随前台切换，其余格子保持固定。",350,396,438,64,9.5f,Muted);
+        SelectCell(4);
     }
     void MoveCell(int delta){
         int next=selected+delta;
         if(next<0||next>=9)return;
-        var old=data.layout[selected];data.layout[selected]=data.layout[next];data.layout[next]=old;
+        var old=data.layout[Offset+selected];data.layout[Offset+selected]=data.layout[Offset+next];data.layout[Offset+next]=old;
         SelectCell(next);
     }
     void SelectCell(int index){
         selected=index;
         for(int i=0;i<9;i++){
-            var b=cells[i];b.Text=data.layout[i].name;b.BackColor=i==index?Blue:StudioStyle.Card;b.ForeColor=i==index?Color.White:Ink;
+            var b=cells[i];b.Text=TileName(data.layout[Offset+i]);b.BackColor=i==index?Blue:StudioStyle.Card;b.ForeColor=i==index?Color.White:Ink;
         }
-        var tile=data.layout[index];
+        var tile=data.layout[Offset+index];
         heading.Text="第 "+(index/3+1)+" 行  ·  第 "+(index%3+1)+" 列";
         detail.Text="选择系统动作、组合操作，或指定一个桌面应用";
         loading=true;choice.SelectedIndex=data.options.FindIndex(t=>t.id==tile.id);loading=false;
         preview.Text=tile.id==0x3003?"启动或切换应用\r\n"+tile.path:"当前操作\r\n"+tile.name;
-        summary.Text="点击左侧任一格编辑，保存后生效";
+        int code=tile.id-0x3200;
+        if(code>=80&&code<=88)preview.Text=tile.name+" · "+TileName(tile)+"\r\n"+data.launchers[code-80].path;
+        if(code>=100&&code<=108)preview.Text="按前台应用使用第 "+(code-99)+" 格的动作\r\nCodex 常用指令 / 浏览器操作 / 系统工具";
+        summary.Text="五页共 45 格 · 点击保存设置后统一生效";
     }
     string Result(){
-        if(grid)return json.Serialize(new{layout=data.layout,disabled=!enable.Checked});
+        if(grid)return json.Serialize(new{layout=data.layout,launchers=data.launchers,disabled=!enable.Checked});
         return json.Serialize(data.apps.Where(r=>r.scene!=initial[r.key]).Select(r=>new{key=r.key,scene=r.scene}).ToArray());
     }
     public static int Run(string[] args){
@@ -212,7 +238,7 @@ internal sealed class SceneCenter : Form {
             var model=new JavaScriptSerializer().Deserialize<Model>(raw);
             using(var f=new SceneCenter(model,args[1]=="panel")){
                 if(args.Length==3&&args[2]=="test"){
-                    if(f.grid){f.SelectCell(8);f.choice.SelectedIndex=0;}
+                    if(f.grid){for(int i=0;i<5;i++){f.page=i;f.SelectCell(8);f.choice.SelectedIndex=0;}}
                     else {f.query.Text=model.apps[0].key;f.choice.SelectedIndex=model.apps[0].suggest+1;f.query.Clear();}
                     Console.Write(f.Result());return 0;
                 }
@@ -220,5 +246,79 @@ internal sealed class SceneCenter : Form {
             }
             return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex.Message);return 2;}
+    }
+}
+
+internal static class LaunchGrid {
+    public static SceneCenter.Tile[] Defaults(){
+        var labels=new[]{"微信","腾讯视频","音乐","抖音","Codex","哔哩哔哩","浏览器","文件管理器","企业微信"};
+        var paths=new[]{"@weixin","@video","@music","https://www.douyin.com/","@codex","https://www.bilibili.com/","@browser","@files","@wxwork"};
+        return labels.Select((n,i)=>new SceneCenter.Tile{name=n,path=paths[i]}).ToArray();
+    }
+    public static SceneCenter.Tile[] Normalize(SceneCenter.Tile[] input){
+        return input!=null&&input.Length==9&&input.All(x=>x!=null&&!String.IsNullOrWhiteSpace(x.name)&&!String.IsNullOrEmpty(x.path))?input:Defaults();
+    }
+    public static bool Web(string path){
+        Uri u;
+        return Uri.TryCreate(path,UriKind.Absolute,out u)&&(u.Scheme=="https"||u.Scheme=="http")&&u.Host.Length>0&&u.UserInfo.Length==0;
+    }
+    public static bool Local(string path){
+        return !String.IsNullOrEmpty(path)&&path.Length>2&&Char.IsLetter(path[0])&&path[1]==':'&&path[2]=='\\';
+    }
+    public static string Resolve(string path,List<AppEntry> apps){
+        if(!path.StartsWith("@"))return path;
+        if(path=="@files")return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string[] names;
+        switch(path){
+            case "@codex":names=new[]{"OpenAI.Codex","Codex"};break;
+            case "@weixin":names=new[]{"Weixin","WeChat"};break;
+            case "@wxwork":names=new[]{"WXWork"};break;
+            case "@video":names=new[]{"QQLive"};break;
+            case "@browser":names=new[]{"chrome","msedge","firefox","brave"};break;
+            case "@music":names=new[]{"KuGou","cloudmusic","QQMusic","Spotify"};break;
+            default:return "";
+        }
+        foreach(var n in names){
+            var entry=apps.FirstOrDefault(x=>String.Equals(AppCatalog.Short(x.Path),n,StringComparison.OrdinalIgnoreCase));
+            if(entry!=null)return entry.Path;
+        }
+        return "";
+    }
+    public static SceneCenter.Tile[] Edit(Form owner,SceneCenter.Tile[] input){
+        var items=input.ToArray();
+        using(var f=new Form{Text="右页 · 应用启动",ClientSize=new Size(690,412),StartPosition=FormStartPosition.CenterParent,
+            FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=owner.Font,BackColor=StudioStyle.Paper,AutoScaleMode=AutoScaleMode.Dpi}){
+            var cells=new Button[9];int index=4;
+            var title=new TextBox{Bounds=new Rectangle(350,68,315,33),MaxLength=40};
+            var path=new TextBox{Bounds=new Rectangle(350,126,315,36),MaxLength=2048};
+            var tip=new Label{Bounds=new Rectangle(350,282,318,74),ForeColor=StudioStyle.Muted,Text="选择应用或文件夹，也可直接粘贴网页地址。@ 开头的默认项会自动匹配本机程序。"};
+            f.Controls.AddRange(new Control[]{title,path,tip,new Label{Text="选择一个位置",Bounds=new Rectangle(24,24,290,32)},new Label{Text="显示名称和启动目标",Bounds=new Rectangle(350,24,315,32)}});
+            Func<string,int,int,int,Action,Button> add=(text,x,y,width,run)=>{
+                var b=new Button{Text=text,Bounds=new Rectangle(x,y,width,38),FlatStyle=FlatStyle.Flat,BackColor=StudioStyle.Tint,ForeColor=StudioStyle.Accent,AutoEllipsis=true,UseMnemonic=false};
+                b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>run();f.Controls.Add(b);return b;
+            };
+            Action<int> select=i=>{
+                index=i;title.Text=items[i].name;path.Text=items[i].path;
+                for(int j=0;j<9;j++){cells[j].Text=items[j].name;cells[j].BackColor=i==j?Color.RoyalBlue:StudioStyle.Card;cells[j].ForeColor=i==j?Color.White:StudioStyle.Ink;}
+            };
+            Func<bool> save=()=>{
+                var n=title.Text.Trim();var p=path.Text.Trim().Trim('"');
+                if(n.Length==0||n.Length>40||p.Length>2048||!(Defaults().Any(t=>t.path==p)||Web(p)||AppCatalog.Package(p)||
+                    (Local(p)&&(Directory.Exists(p)||(p.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)&&File.Exists(p)))))){
+                    tip.Text="请填写名称和有效的本地程序、文件夹或 HTTP(S) 网址。";return false;}
+                items[index]=new SceneCenter.Tile{name=n,path=p};return true;
+            };
+            for(int j=0;j<9;j++){
+                int k=j;cells[j]=add("",24+(j%3)*100,64+(j/3)*90,94,()=>{if(save())select(k);});cells[j].Height=82;
+            }
+            add("选择应用",350,176,148,()=>{using(var a=new AppPicker("",false)){if(a.ShowDialog(f)==DialogResult.OK){path.Text=a.SelectedPath;title.Text=a.SelectedName.Length>40?AppCatalog.Short(a.SelectedPath):a.SelectedName;}}});
+            add("选择文件夹",510,176,155,()=>{using(var d=new FolderBrowserDialog()){if(d.ShowDialog(f)==DialogResult.OK){path.Text=d.SelectedPath;title.Text=new DirectoryInfo(d.SelectedPath).Name;}}});
+            add("恢复此格",350,228,148,()=>{items[index]=Defaults()[index];select(index);});
+            add("填写网址",510,228,155,()=>{path.Text="https://";path.Focus();path.SelectionStart=path.Text.Length;});
+            add("取消",408,356,110,()=>f.Close());
+            add("应用布局",530,356,135,()=>{if(save())f.DialogResult=DialogResult.OK;});
+            select(4);f.Shown+=(s,e)=>{StudioStyle.Apply(f);select(index);};
+            return f.ShowDialog(owner)==DialogResult.OK?items:null;
+        }
     }
 }

@@ -4,6 +4,7 @@ use std::os::windows::process::CommandExt;
 use std::io::Write;
 pub const OPEN:usize=0x3002;
 pub const WATCH:usize=68;
+pub const FAILED:u32=WM_APP+107;
 pub struct Desk {child:Child,input:ChildStdin,window:usize,actions:Vec<center::Tile>,started:Instant}
 impl Drop for Desk{
     fn drop(&mut self){let _=self.child.kill();let _=self.child.wait();}
@@ -11,10 +12,13 @@ impl Drop for Desk{
 impl App{
     pub(super) unsafe fn launch_desk(&mut self,h:HWND){
         if self.desk.is_some()||self.author_busy||self.paused||self.test||self.pointer.active||!self.direct||self.guard.is_some()||h.is_null(){return}
-        let actions=center::layout(&self.c,&self.prefs);
-        let labels=actions.iter().map(|t|t.name.clone());
-        let mask=actions.iter().enumerate().filter(|(_,t)|t.id==center::NAV).fold(0usize,|m,(i,_)|m|(1<<i));
-        if let Ok(mut child)=Command::new(self.path.with_file_name("MiVoice.exe")).arg("--desk-grid").arg((h as usize).to_string()).arg(mask.to_string()).args(labels).env("MI_DESK_BROWSER",if matches!(self.ctx.exe.as_str(),"chrome.exe"|"msedge.exe"|"firefox.exe"|"brave.exe"|"vivaldi.exe"|"opera.exe"){"1"}else{"0"}).env("MI_DESK_MODE",if self.c.uniform{"全局"}else if self.c.auto{"智能"}else{"固定"}).creation_flags(0x08000000).stdin(Stdio::piped()).spawn(){
+        let actions=center::pages(&self.c,&self.prefs);
+        let labels=actions.iter().take(9).map(|t|t.name.clone());
+        let mask=actions.iter().take(9).enumerate().filter(|(_,t)|t.id==center::NAV).fold(0usize,|m,(i,_)|m|(1<<i));
+        if let Ok(mut child)=Command::new(self.path.with_file_name("MiVoice.exe")).arg("--desk-grid").arg((h as usize).to_string()).arg(mask.to_string()).args(labels)
+            .env("MI_DESK_GRID",serde_json::to_string(&actions.iter().map(|a|serde_json::json!({"id":a.id,"name":a.name})).collect::<Vec<_>>()).unwrap_or_default())
+            .env("MI_DESK_APPS",serde_json::to_string(&self.prefs.launchers).unwrap_or_default())
+            .env("MI_DESK_BROWSER",if matches!(self.ctx.exe.as_str(),"chrome.exe"|"msedge.exe"|"firefox.exe"|"brave.exe"|"vivaldi.exe"|"opera.exe"){"1"}else{"0"}).env("MI_DESK_MODE",if self.c.uniform{"全局"}else if self.c.auto{"智能"}else{"固定"}).creation_flags(0x08000000).stdin(Stdio::piped()).spawn(){
             let input=child.stdin.take().unwrap();
             self.desk=Some(Desk{input,child,window:h as usize,actions,started:Instant::now()});
             self.g=Default::default();
@@ -24,7 +28,7 @@ impl App{
     pub(super) unsafe fn desk_key(&mut self,code:u16,down:bool){
         if let Some(d)=self.desk.as_mut(){
             if let Some(k)=self.c.codes.iter().position(|v|*v==code){
-                if down || matches!(k,2|3){
+                if down || k<4{
                     if d.input.write_all(&[k as u8 | if down{0}else{128}]).is_err(){self.desk.take();}
                 }
             }
@@ -38,8 +42,8 @@ impl App{
                 let actions=d.actions.clone();
                 self.desk.take();
                 match status.code().unwrap_or(0){
-                    n @ 30..=38=>{
-                        let tile=&actions[n as usize-30];
+                    n @ (30..=38|120..=164)=>{
+                        let tile=&actions[if n>=120{n as usize-120}else{n as usize-30}];
                         match tile.id {
                             26=>self.pointer_mode(true),
                             x @ (18|19)=>{
@@ -68,6 +72,25 @@ impl App{
                         self.scene_notice();
                     }
                     68=>self.cmd(21,0),
+                    n @ 80..=88=>{
+                        let mut cmd=Command::new(self.path.with_file_name("MiVoice.exe"));
+                        cmd.arg("--desk-open").arg((fg as usize).to_string()).arg((n-80).to_string())
+                            .env("MI_DESK_APPS",serde_json::to_string(&self.prefs.launchers).unwrap_or_default())
+                            .creation_flags(0x08000000);
+                        if let Ok(mut child)=cmd.spawn(){
+                            AllowSetForegroundWindow(child.id());
+                            let owner=self.h as usize;
+                            std::thread::spawn(move||{
+                                if !matches!(child.wait().ok().and_then(|s|s.code()),Some(0|2)){
+                                    PostMessageW(owner as _,FAILED,0,0);
+                                }
+                            });
+                        }else{self.operation_notice("无法启动应用");}
+                    }
+                    n @ 90..=98=>{
+                        let a=[7,8,6,16,15,17,4,25,5][(n-90) as usize];
+                        if matches!(a,4|5|25) {self.act(a,4);}else if !send(a){self.operation_notice("操作未完成")}
+                    }
                     64=>self.pointer_mode(true),
                     n @ (50..=58|63|65..=67|70..=78)=>{
                         let keys:&[u16]=match n{

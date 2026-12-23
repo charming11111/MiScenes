@@ -715,11 +715,16 @@ partial class MiVoice {
         A send;var mic=Find(root,true,out send);object action;
         if(mic==null||send==null||!Match(mic.Current.Name,false)||!send.Current.IsEnabled||!send.TryGetCurrentPattern(InvokePattern.Pattern,out action)||
             !Submit(send.Current.Name,popup)||GetForegroundWindow()!=h)return 8;
-        if(Conversation(root)!=expected||GetForegroundWindow()!=h)return 4;
+        var current=Conversation(root);
+        if(GetForegroundWindow()!=h)return 2;
+        if(String.IsNullOrEmpty(current))return 11;
+        if(current!=expected)return 4;
         var prior=System.IO.File.ReadAllLines(VoicePath(h));
         if(prior.Length!=2||prior[0]!=expected)return 4;
         var editor=Editor(root,mic);
-        if(editor==null||prior[1]==""||RowId(editor)!=prior[1])return 4;
+        if(prior[1]=="")return 13;
+        if(editor==null)return 12;
+        if(RowId(editor)!=prior[1])return 14;
         if(timer.ElapsedMilliseconds>=5000||!send.Current.IsEnabled||!Submit(send.Current.Name,popup)||GetForegroundWindow()!=h)return 8;
         ((InvokePattern)action).Invoke();return 0;
     }
@@ -914,11 +919,14 @@ partial class MiVoice {
             popup=args[1]=="--panel";
             var timer=Stopwatch.StartNew();
             var expected=System.IO.File.ReadAllLines(VoicePath(h))[0];
-            if(expected.Length==0||Conversation(root)!=expected)return 4;
+            if(expected.Length==0)return 13;
             while(timer.ElapsedMilliseconds<5000){
                 if(GetForegroundWindow()!=h)return 2;
-                int result=Confirm(root,h,expected,timer);
-                if(result!=8)return result;
+                var current=Conversation(root);
+                if(current.Length!=0&&current!=expected)return 4;
+                int result=current.Length==0?11:Confirm(root,h,expected,timer);
+                if(result!=8&&result!=11&&result!=12)return result;
+                if(result!=8&&timer.ElapsedMilliseconds>=950)return result;
                 Thread.Sleep(115);
             }
             LocalVoice.Health("等待可发送的转写结果超时");return 8;}
@@ -931,7 +939,7 @@ partial class MiVoice {
                 if(GetForegroundWindow()!=h)return 2;
                 var uiRoot=System.Threading.Tasks.Task.Factory.StartNew(()=>A.FromHandle(h));
                 int result=bridge.Open(true,MicApps.Get(exe+".exe").Fixed);
-                if(result==12)LocalVoice.Health("没有有效音频帧");
+                if(result==12){LocalVoice.Health("本轮未开始听写，未收到有效音频帧");return 56;}
                 playBuffered=true;
                 if(result!=0)return result;
                 root=uiRoot.Result;
@@ -941,6 +949,8 @@ partial class MiVoice {
             var t=new Thread(()=>{try{keyup=Console.OpenStandardInput().ReadByte()==1;}finally{released.Set();}});
             t.IsBackground=true;t.Start();
             }
+            string conversation="";
+            try{conversation=Conversation(root);}catch{}
             for(int attempt=0;;attempt++){
                 if(GetForegroundWindow()!=h||(remote?bridge.Cancelled:released.WaitOne(0)))return 2;
                 if(Invoke(root,h,false)){if(remote)bridge.Invoked();break;}
@@ -953,8 +963,7 @@ partial class MiVoice {
             quiet.Start(remote);
 
             var clock=Stopwatch.StartNew();
-            string conversation="";
-            try{conversation=Conversation(root);}catch{}
+            if(conversation.Length==0){try{conversation=Conversation(root);}catch{}}
             int lost=0;while(!released.WaitOne(40)&&clock.ElapsedMilliseconds<60000){lost=GetForegroundWindow()==h?0:lost+1;if(lost>=8)break;}
             if(remote)keyup=lost<8&&bridge.Drain();
             bool manual=keyup&&released.WaitOne(0)&&GetForegroundWindow()==h&&clock.ElapsedMilliseconds<60000;

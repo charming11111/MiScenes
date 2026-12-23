@@ -144,7 +144,29 @@ fn tile(c: &Config, id: usize) -> Tile {
         path: String::new(),
     }
 }
+const GRID:usize=0x3200;
+fn page_tiles()->Vec<Tile>{
+    let groups=[
+        (60,["智能模式","全局模式","关闭 · 固定","显示桌面","鼠标模式","上一窗口","系统搜索","文件管理器","打开 MiScenes"]),
+        (80,["启动项 1","启动项 2","启动项 3","启动项 4","启动项 5","启动项 6","启动项 7","启动项 8","启动项 9"]),
+        (100,["随应用 1","随应用 2","随应用 3","随应用 4","随应用 5","随应用 6","随应用 7","随应用 8","随应用 9"]),
+        (90,["音量 −","静音","音量 ＋","上一首","播放 / 暂停","下一首","快退","切换全屏","快进"]),
+        (50,["快速设置","音频输出","通知中心","截图","剪贴板","投屏","任务管理器","系统设置","显示模式"]),
+    ];
+    groups.into_iter().flat_map(|(base,names)|names.into_iter().enumerate().map(move |(i,n)|Tile{id:GRID+base+i,name:n.into(),path:String::new()})).collect()
+}
+fn all_defaults(c:&Config)->Vec<Tile>{
+    DEFAULT.map(|id|tile(c,id)).into_iter().chain(page_tiles().into_iter().take(36)).collect()
+}
+pub fn pages(c:&Config,p:&settings::Prefs)->Vec<Tile>{
+    let mut out=layout(c,p);
+    for (i,default) in page_tiles().into_iter().take(36).enumerate(){
+        out.push(p.panel.get(i+9).filter(|t|supported(c,t)).cloned().unwrap_or(default));
+    }
+    out
+}
 fn supported(c: &Config, t: &Tile) -> bool {
+    if (GRID..GRID+109).contains(&t.id){return page_tiles().contains(t)}
     if t.id == APP {
         return !t.name.trim().is_empty()
             && t.name.chars().count() <= 32
@@ -288,6 +310,7 @@ fn editor_data(source: &Config, prefs: &settings::Prefs) -> serde_json::Value {
         .iter()
         .chain(c.flows.keys())
         .map(|&id| tile(c, id))
+        .chain(page_tiles())
         .collect::<Vec<_>>();
     json!({"apps":apps,"automatic":c.auto,"disabled":prefs.disable_desk,
             "scenes":c.scenes.iter().map(|s|&s.name).collect::<Vec<_>>(),
@@ -295,7 +318,7 @@ fn editor_data(source: &Config, prefs: &settings::Prefs) -> serde_json::Value {
                 let labels=a.iter().enumerate().filter(|(_,v)|**v!=0).map(|(j,&v)|format!("{} {}",["单击","双击","长按"][j],c.label(v))).collect::<Vec<_>>();
                 (!labels.is_empty()).then(||format!("{}　{}",KEYS[i],labels.join("　")))
             }).collect::<Vec<_>>()).collect::<Vec<_>>(),
-            "layout":layout(c,prefs),"defaults":DEFAULT.map(|id|tile(c,id)),"options":options})
+            "launchers":prefs.launchers,"layout":pages(c,prefs),"defaults":all_defaults(c),"options":options})
 }
 impl App {
     pub(super) unsafe fn save_center(
@@ -310,13 +333,20 @@ impl App {
             #[derive(Deserialize)]
             struct Panel {
                 layout: Vec<Tile>,
+                #[serde(default)] launchers:Vec<Tile>,
                 disabled: bool,
             }
             let data: Panel = serde_json::from_str(msg).map_err(|_| "面板数据无效")?;
-            if data.layout.len() != 9 || !data.layout.iter().all(|t| supported(&self.c, t)) {
+            if !matches!(data.layout.len(),9|45) || !data.layout.iter().all(|t| supported(&self.c, t)) {
                 return Err("面板操作无效，请重新选择");
             }
             let mut p = self.prefs.clone();
+            if !data.launchers.is_empty(){
+                if data.launchers.len()!=9 || data.launchers.iter().any(|t| t.name.trim().is_empty() || t.name.chars().count()>40 || t.path.len()>2048 || t.path.chars().chain(t.name.chars()).any(char::is_control)){
+                    return Err("启动页数据无效");
+                }
+                p.launchers=data.launchers;
+            }
             p.panel = data.layout;
             p.disable_desk = data.disabled;
             p.save(&self.path.with_file_name("settings.json"))
@@ -413,6 +443,24 @@ fn site_priority_and_fallback() {
         }]
     )
     .is_err());
+}
+#[test]
+fn five_pages_roundtrip(){
+    let c=Config::default();
+    let mut p=settings::Prefs::default();
+    p.panel=layout(&c,&p);
+    p.panel.swap(0,1);
+    let mut grid=pages(&c,&p);
+    assert_eq!(grid.len(),45);
+    assert_eq!(grid[1].id,NAV);
+    assert_eq!(grid[13].id,GRID+64);
+    assert_eq!(grid[22].id,GRID+84);
+    for i in 0..5{grid[9*i+4]=tile(&c,8);}
+    p.panel=grid.clone();
+    let restored:settings::Prefs=serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(pages(&c,&restored),grid);
+    p.panel[31].id=GRID+109;
+    assert_eq!(pages(&c,&p)[31].id,GRID+104);
 }
 #[test]
 fn panel_fallback() {

@@ -27,6 +27,7 @@ pub struct Prefs {
     pub mouse_hold:bool,
     pub accel:usize,
     pub panel:Vec<center::Tile>,
+    pub launchers:Vec<center::Tile>,
     pub tiles:[usize;3],
     pub tile_names:[String;3],
     pub quiet_ops:bool,

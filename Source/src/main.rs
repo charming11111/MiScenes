@@ -1456,9 +1456,8 @@ impl App {
                 self.text(18, "请先按住话筒听写");
                 return;
             }
-            if !sending && !deleting {
-                self.confirm = None;
-            }
+            // Keep the old timestamp until we know whether a new capture actually began.
+            // Busy input is gated above and completion never auto-sends a failed capture.
             let target = fg as usize;
             use std::os::windows::process::CommandExt;
             self.restore_cursor();
@@ -2011,6 +2010,22 @@ fn voice_event(event:&str,value:u128){
     if let Ok(mut file)=std::fs::OpenOptions::new().create(true).write(true).truncate(full).append(!full).open(path){
         let ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
         let _=writeln!(file,"{ms} {event} {value}");
+    }
+}
+// These failures occurred before any Send action or new dictation was invoked.
+// A retry still has to pass the original 60 s deadline, conversation and editor checks.
+fn keep_voice_confirmation(code:usize)->bool{
+    matches!(code,124|128|131|132|134|140..=150|156)
+}
+#[test]
+fn rejected_submit_then_empty_press_can_retry(){
+    let mut allowed=true;
+    for code in [124,156,131,132,134,128]{
+        allowed &=keep_voice_confirmation(code);
+        assert!(allowed);
+    }
+    for code in [102,109,112,120,126,129,133,151,152]{
+        assert!(!keep_voice_confirmation(code));
     }
 }
 fn queue_notice(ms:u128,notified:bool,quiet:bool)->bool{ms>=800 && !notified && !quiet}
@@ -2626,6 +2641,7 @@ fn main() {
                         app.sync();
                         continue;
                     }
+                    desktop::FAILED => { app.operation_notice("启动失败 · 请检查快捷面板中的应用");continue; }
                     runtime::FAILED => {
                         app.text(18, "播放器按键发送失败");
                         continue;
@@ -2665,7 +2681,7 @@ fn main() {
                             {
                                 app.panel_voice = msg.wParam == 110;
                                 app.confirm = Some((msg.lParam as usize, Instant::now()));
-                            } else if msg.wParam != 128 && !(140..=150).contains(&msg.wParam) {
+                            } else if !keep_voice_confirmation(msg.wParam) {
                                 app.confirm = None;
                             }
                         }
@@ -2684,7 +2700,11 @@ fn main() {
                             116=>"请先聚焦可编辑文本框，并松开快捷键",
                             117=>"请在应用中确认听写已停止",
                             118=>"输入程序已变化 · 请检查语音中心",
-                            124=>"无法确认原对话 · 未发送",
+                            124|134=>"对话或输入框已变化 · 请核对草稿后重试",
+                            131|132=>"暂时找不到输入框 · 可再短按话筒",
+                            133=>"未识别原输入框 · 请手动发送",
+                            156 if app.confirm.is_some_and(|(h,t)|h==msg.lParam as usize&&t.elapsed().as_secs()<60)=>"本次未启动听写 · 原草稿可重试发送",
+                            156=>"未收到话筒声音 · 请按住等开始音",
                             128=>"未找到可用发送按钮 · 请检查草稿",
                             121..=130=>"未能确认发送 · 请检查草稿",
                             _=>"",
@@ -2719,7 +2739,7 @@ fn main() {
                                 112 => "未收到遥控器音频 · 请重新按住话筒",
                                 113 => "请检查系统默认麦克风是否恢复",
                                 114 => "遥控器收音已结束",
-                                115..=119 | 151 | 152 => problem,
+                                115..=119 | 131..=134 | 151 | 152 | 156 => problem,
                                 109 => "已结束听写",
                                 107 => "请检查 Codex 是否仍在听写",
                                 102 => "请保持 Codex 在前台",

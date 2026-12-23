@@ -17,7 +17,9 @@ model = json.loads(fixture.read_bytes())
 first = model['apps'][0]
 assert check('apps') == [dict(key=first['key'], scene=first['suggest'])]
 panel = check('panel')
-assert panel['layout'][:8] == model['layout'][:8]
-assert panel['layout'][8] == model['options'][0]
+assert len(panel['layout']) == 45 and len(panel['launchers']) == 9
+for start in range(0, 45, 9):
+    assert panel['layout'][start:start+8] == model['layout'][start:start+8]
+    assert panel['layout'][start+8] == model['options'][0]
 assert panel['disabled'] == model['disabled']
-print('App selection and nine-tile panel roundtrip OK')
+print('App selection and five-page panel roundtrip OK')
