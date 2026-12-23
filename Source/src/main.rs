@@ -371,6 +371,8 @@ struct App {
     panel_voice: bool,
     confirm: Option<(usize, Instant)>,
     stopping_voice: Option<usize>,
+    mic_down_at: Option<(Instant,Option<usize>)>,
+    last_submit: Option<(usize,Instant)>,
     pending_send: bool,
     erase_pipe: Option<std::process::ChildStdin>,
     voice_pipe: Option<std::process::ChildStdin>,
@@ -437,7 +439,11 @@ impl App {
         self.erase_pipe.take();
         self.waiting_erase=None;
         self.waiting_hold=None;
-        self.stopping_voice = None;
+        // The recording worker owns this binding until AUTHOR completes. A
+        // transient foreground switch invalidates a queued send, not the worker.
+        if self.stopping_voice.is_some(){voice_event("capture_refresh",self.pending_send as u128);}
+        self.stopping_voice=active_capture(self.stopping_voice,self.author_busy,self.direct,self.paused,self.test);
+        if self.stopping_voice.is_none(){self.mic_down_at=None;}
         self.pending_send = false;
         self.confirm = None;
         if !self.direct || self.paused || self.test {
@@ -1079,6 +1085,7 @@ impl App {
             self.erase_pipe.take();
             self.chat_scroll=None;
             self.confirm=None;
+            if self.pending_send{voice_event("cancel_focus",1);}
             self.pending_send=false;
             // MiVoice checks the destination and tolerates transient focus changes
             // for 320 ms. Do not tear down the audio feed on a single focus event.
@@ -1166,6 +1173,11 @@ impl App {
                 self.scene_top = scene_top(self.scene_top, self.c.scenes.len(), i);
             }
             self.c.selected = i;
+        }
+        // A status-only change must not invalidate an in-flight Codex release.
+        if !reset && matches!(self.ctx.exe.as_str(),"codex.exe"|"chatgpt.exe"){
+            view::update(self);
+            return;
         }
         self.refresh();
         if self.blocked {
@@ -1423,7 +1435,9 @@ impl App {
                 && self.stopping_voice == Some(fg as usize)
                 && self.voice_pipe.is_none()
             {
+                if self.pending_send{return;}
                 self.pending_send = true;
+                voice_event("queued_send",1);
                 self.text(18, "等待听写结束后发送");
                 return;
             }
@@ -1453,6 +1467,7 @@ impl App {
             let authorized = self.confirm.is_some_and(|(win, t)| win == fg as usize && t.elapsed().as_secs() < 60);
             if sending && !authorized {
                 // Stray taps after Bluetooth wake must never submit an unverified draft.
+                voice_event("tap_without_draft",0);
                 self.text(18, "请先按住话筒听写");
                 return;
             }
@@ -1626,6 +1641,27 @@ impl App {
             self.erase_pipe.take();
         }
         if !down && self.c.codes[5] == code {
+            if let Some((t,prior))=self.mic_down_at.take(){
+                let ms=t.elapsed().as_millis();
+                voice_event("mic_hold_ms",ms);
+                let fg=GetForegroundWindow() as usize;
+                // Only a second, separate press can queue an invocation. Never
+                // reinterpret release of the original recording as consent to send.
+                if closing_tap(prior,self.stopping_voice,fg,ms)
+                    && self.started_for==fg && self.ctx.window==fg && self.author_busy
+                    && self.direct && !self.paused && !self.test && !self.pointer.active
+                    && self.guard.is_none() && self.desk.is_none() && self.learn.is_none()
+                    && self.editing==0 && !flows::editing() && self.voice_pipe.is_none()
+                    && self.waiting_hold.is_none() && self.pressed.contains(&code)
+                    && matches!(self.ctx.exe.as_str(),"codex.exe"|"chatgpt.exe")
+                    && self.effective(5)==[29,0,28] {
+                    self.pressed.remove(&code);
+                    self.g[5]=Default::default();
+                    voice_event("closing_tap",ms);
+                    self.act(29,5);
+                    return;
+                }
+            }
             self.waiting_hold=None;
             if self.recall_target.is_some_and(|x|x.1){self.recall_target=None;KillTimer(self.h,64);}
             self.stream_pending = None;
@@ -1854,7 +1890,10 @@ impl App {
             return;
         }
         if idx == 5 && down && a == [29, 0, 28] {
+            voice_event("mic_down",if self.stopping_voice==Some(current){1}else if self.author_busy{2}else{0});
+            self.mic_down_at=Some((Instant::now(),self.stopping_voice.filter(|&w|w==current)));
             self.g[idx].voice_followup = self.stopping_voice == Some(current)
+                || self.last_submit.is_some_and(|(win,at)|win==current && at.elapsed().as_millis()<1200)
                 || self
                     .confirm
                     .is_some_and(|(win, t)| win == current && t.elapsed().as_secs() < 60);
@@ -2001,6 +2040,33 @@ impl App {
     }
 }
 // Never resume a released hold or switch the destination of a recording.
+fn active_capture(owner:Option<usize>,busy:bool,direct:bool,paused:bool,test:bool)->Option<usize>{
+    owner.filter(|_|busy && direct && !paused && !test)
+}
+#[test]
+fn capture_outlives_refresh_but_not_disconnect(){
+    let owner=active_capture(Some(7),true,true,false,false);
+    assert!(closing_tap(owner,owner,7,202));
+    assert!(!closing_tap(owner,owner,8,202));
+    assert_eq!(active_capture(owner,false,true,false,false),None);
+    assert_eq!(active_capture(owner,true,false,false,false),None);
+    assert_eq!(active_capture(owner,true,true,true,false),None);
+    assert_eq!(active_capture(owner,true,true,false,true),None);
+}
+fn closing_tap(prior:Option<usize>,stopping:Option<usize>,fg:usize,ms:u128)->bool{
+    fg!=0 && prior==Some(fg) && stopping==prior && ms<350
+}
+#[test]
+fn closing_tap_requires_second_press_in_original_window(){
+    for ms in [74,92,142,196,349] {
+        assert!(closing_tap(Some(7),Some(7),7,ms));
+        assert!(!closing_tap(None,Some(7),7,ms));
+        assert!(!closing_tap(Some(7),None,7,ms));
+        assert!(!closing_tap(Some(7),Some(7),8,ms));
+        assert!(!closing_tap(Some(7),Some(8),8,ms));
+    }
+    assert!(!closing_tap(Some(7),Some(7),7,350));
+}
 fn voice_event(event:&str,value:u128){
     // Only timing and result codes. No audio, window titles or draft text.
     use std::io::Write;
@@ -2029,6 +2095,20 @@ fn rejected_submit_then_empty_press_can_retry(){
     }
 }
 fn queue_notice(ms:u128,notified:bool,quiet:bool)->bool{ms>=800 && !notified && !quiet}
+#[test]
+fn repeated_mic_taps_do_not_start_new_capture(){
+    let keys=[29,0,28];
+    let mut g=Gesture::default();
+    for t in [0,290,580]{
+        g.voice_followup=true;
+        assert_eq!(g.input(t,Some(true),keys,false),None);
+        assert_eq!(g.input(t+200,None,keys,false),None);
+        assert_eq!(g.input(t+250,Some(false),keys,false),Some(29));
+    }
+    assert_eq!(g.input(900,Some(true),keys,false),None);
+    assert_eq!(g.input(1250,None,keys,false),Some(28));
+    assert_eq!(g.input(1800,Some(false),keys,false),None);
+}
 #[test]
 fn quiet_brief_voice_queue(){
     assert!(!queue_notice(799,false,false));
@@ -2418,6 +2498,8 @@ fn main() {
             panel_voice: false,
             confirm: None,
             stopping_voice: None,
+            mic_down_at: None,
+            last_submit: None,
             pending_send: false,
             erase_pipe: None,
             voice_pipe: None,
@@ -2647,6 +2729,7 @@ fn main() {
                         continue;
                     }
                     AUTHOR => {
+                        if msg.wParam==120 {app.last_submit=Some((msg.lParam as usize,Instant::now()));}
                         app.author_busy = false;
                         if matches!(msg.wParam, 221 | 222) {
                             let action = msg.wParam - 191;
