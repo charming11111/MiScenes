@@ -231,6 +231,12 @@ internal partial class FlowWindow:Form {
                 var input=new StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8);
                 bool interruptible=args[0]=="--flow-run"&&args.Length==3&&args[2]=="--interruptible";
                 string data=interruptible?input.ReadLine():input.ReadToEnd();
+                if(args[0]=="--flow-rules"){
+                    Application.EnableVisualStyles();
+                    var rules=Json.Deserialize<UniversalRules>(data);
+                    if(rules.Edit())Console.Write(Json.Serialize(rules));
+                    return 0;
+                }
                 if(args[0]=="--flow-find"){Application.EnableVisualStyles();StudioStyle.Search(Json.Deserialize<string[][]>(data));return 0;}
                 if(args[0]=="--flow-paths"){
                     var entries=AppCatalog.Load();

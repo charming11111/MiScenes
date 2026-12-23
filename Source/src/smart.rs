@@ -277,7 +277,7 @@ pub unsafe fn foreground(h: HWND) -> Option<Context> {
                 && rect.top == mi.rcMonitor.top
                 && rect.right == mi.rcMonitor.right
                 && rect.bottom == mi.rcMonitor.bottom));
-    ctx.kind = role(&exe, &caption, full);
+    ctx.kind = role(&exe, &caption, full).or_else(||universal::classify(fg,&exe));
     if role(&exe,"",false)==Some(2) {
         if let Some((site,k))=center::site(&caption) {
             ctx.site=Some(site);
@@ -318,7 +318,7 @@ impl Config {
             if matches!(i, 4 | 6 | 8) {
                 keys[7][0] = 10
             }
-            self.scenes.push(Scene {
+            self.scenes.push(Scene { policy: Default::default(),
                 name: name.to_string(),
                 keys,
                 kind: Some(i),
@@ -347,7 +347,7 @@ impl Config {
             .position(|s| s.apps.contains(&ctx.exe))
             .or_else(|| {
                 ctx.kind
-                    .and_then(|k| self.scenes.iter().position(|s| s.kind == Some(k)))
+                    .filter(|&k|self.allow_kind(k)).and_then(|k| self.scenes.iter().position(|s| s.kind == Some(k)))
             })
     }
     pub fn bind(&mut self, exe: &str) {
@@ -631,7 +631,7 @@ impl Config {
             keys[6] = [0, 0, 26];
             keys[8] = [15, 0, 0];
             keys[9..=10].copy_from_slice(&Self::CHAT_MEDIA);
-            self.scenes.push(Scene {
+            self.scenes.push(Scene { policy: Default::default(),
                 name: "Codex 对话".into(),
                 kind: Some(9),
                 apps: vec![],

@@ -17,6 +17,7 @@ mod wheel;
 const AUTHOR: u32 = WM_APP + 43;
 const REMOTE: u32 = WM_APP + 42;
 mod smart;
+mod universal;
 mod view;
 use model::*;
 use std::{
@@ -524,7 +525,7 @@ impl App {
     }
     unsafe fn cmd(&mut self, id: usize, _notify: usize) {
         if flows::editing(){return}
-        if !matches!(id, 400..=438 | 450..=457 | 46 | 47 | 83) {
+        if !matches!(id, 400..=438 | 450..=460 | 46 | 47 | 83) {
             self.picker = None;
         }
         if id == 83 {
@@ -537,7 +538,7 @@ impl App {
         }
         let menu = self.scene_menu.take();
         if id == 580 { return; }
-        if self.settings && matches!(id, 2 | 3 | 4 | 35 | 36 | 39 | 42 | 100..=139 | 141) {
+        if self.settings && matches!(id, 2 | 3 | 4 | 35 | 36 | 39 | 42 | 100..=139 | 600..=602 | 141) {
             self.settings = false;
         }
         let mut c = self.c.clone();
@@ -548,7 +549,7 @@ impl App {
         if self.guard.is_some() && !matches!(id, 0 | 5 | 21 | 22 | 39 | 63) {
             self.toggle_guard();
         }
-        if self.pointer.active && matches!(id, 2 | 3 | 4 | 16 | 35 | 36 | 39 | 70 | 100..=139 | 141) {
+        if self.pointer.active && matches!(id, 2 | 3 | 4 | 16 | 35 | 36 | 39 | 70 | 100..=139 | 600..=602 | 141) {
             self.leave_pointer_silently();
         }
         match id {
@@ -619,14 +620,14 @@ impl App {
                 self.showkey();
             }
             39 => self.toggle_guard(),
-            142 | 500..=539 => {
+            142 | 500..=542 => {
                 if id == 142 || id - 500 < c.scenes.len() {
                     self.scene_menu = Some(id);
                 }
             }
             2 | 3 | 141 => {
-                if id != 3 && c.scenes.len() >= 40 {
-                    alert(self.h, "最多保存 40 个场景，请先删除不用的场景。");
+                if id != 3 && c.scenes.len() >= 43 {
+                    alert(self.h, "最多保存 43 个场景，请先删除不用的场景。");
                     return;
                 }
                 let target = menu.and_then(|m| m.checked_sub(500)).unwrap_or(i);
@@ -713,6 +714,12 @@ impl App {
                 ));
                 self.g = Default::default();
             }
+            458..=460 => {
+                if let Some(p)=self.picker.take().filter(|p|!p.global) {
+                    c.scenes[i].policy[self.key()][p.slot]=(id-458) as u8;
+                    self.commit(c);
+                }
+            }
             455|456 => self.edit_flow(id==455),
             457 => {
                 let key=self.key();
@@ -730,7 +737,7 @@ impl App {
             453 => {
                 if let Some(p) = self.picker.filter(|p| p.pending.is_some()) {
                     self.picker = None;
-                    if p.global{c.global[self.key()][p.slot]=p.pending.unwrap();}else{c.scenes[i].keys[self.key()][p.slot] = p.pending.unwrap();}
+                    if p.global{c.global[self.key()][p.slot]=p.pending.unwrap();}else{c.scenes[i].policy[self.key()][p.slot]=1;c.scenes[i].keys[self.key()][p.slot] = p.pending.unwrap();}
                     self.commit(c);
                 }
             }
@@ -752,7 +759,7 @@ impl App {
                     if pick.global{
                         if !matches!(id-400,0..=17|20..=26|36..=38){self.text(18,"此动作只适用于特定场景");return}
                         c.global[self.key()][pick.slot]=id-400;
-                    }else{c.scenes[i].keys[self.key()][pick.slot] = id - 400;}
+                    }else{c.scenes[i].policy[self.key()][pick.slot]=1;c.scenes[i].keys[self.key()][pick.slot] = id - 400;}
                     if c != self.c {
                         self.commit(c)
                     } else {
@@ -874,6 +881,7 @@ impl App {
 
             33 => {
                 c.scenes[i].keys[self.key()] = [0; 3];
+                c.scenes[i].policy[self.key()] = [0; 3];
                 self.commit(c);
             }
             14 => {
@@ -910,8 +918,10 @@ impl App {
             22 | 63 => {
                 DestroyWindow(self.h);
             }
-            100..=139 if id - 100 < c.scenes.len() => {
-                c.choose_scene(id - 100);
+            100..=139 | 600..=602 => {
+                let index=if id>=600{id-560}else{id-100};
+                if index>=c.scenes.len(){return}
+                c.choose_scene(index);
                 if c.auto {
                     self.c.selected = c.selected;
                     self.scene_top = scene_top(self.scene_top, c.scenes.len(), c.selected);
@@ -943,7 +953,7 @@ impl App {
             AppendMenuW(
                 m,
                 if i == self.c.selected { MF_CHECKED } else { 0 },
-                100 + i,
+                if i<40{100+i}else{560+i},
                 w(&s.name.replace("&", "&&")).as_ptr(),
             );
         }
@@ -1013,6 +1023,24 @@ impl App {
         self.cmd(id as usize, 0);
     }
     unsafe fn sync(&mut self) {
+        let fg=GetForegroundWindow() as usize;
+        if self.ctx.window!=0 && fg!=self.ctx.window {
+            self.cancel_power();
+            self.g=Default::default();
+            self.stream_pending=None;
+            self.erase_pipe.take();
+            self.chat_scroll=None;
+            self.confirm=None;
+            self.pending_send=false;
+            if self.pressed.contains(&self.c.codes[5]) && self.author_busy {
+                self.voice_pipe.take();
+                quarbor::remote_audio::finish(false);
+            }
+        }
+        if self.pointer.active && (!self.c.universal.exclude.is_empty()||!self.c.universal.volume_only.is_empty())
+            && smart::foreground(self.h).is_some_and(|c|self.c.universal.restricted(&c.exe)){
+            self.leave_pointer_silently();
+        }
         if self.pointer.active || flows::editing() {
             return;
         }
@@ -1080,7 +1108,13 @@ impl App {
             || self.blocked != target.is_none();
         self.ctx = ctx;
         self.blocked = target.is_none();
-        if reset { self.g = Default::default(); }
+        if reset {
+            self.g = Default::default();
+            self.chat_scroll=None;
+            self.erase_pipe.take();
+            self.stream_pending=None;
+            self.cancel_power();
+        }
         if let Some(i) = target {
             if self.c.selected != i {
                 self.scene_top = scene_top(self.scene_top, self.c.scenes.len(), i);
@@ -1145,6 +1179,8 @@ impl App {
             }
             return;
         }
+        if self.c.system_scene() && fg!=self.h && matches!(a,2..=5|22|0x1209|0x1225|0x1226|0x1479|0x111b|0x1853|0x1332)
+            && [16,17,18,91,92].iter().any(|&key|GetAsyncKeyState(key)<0) { self.g[idx]=Default::default();return; }
         if a==desktop::OPEN {self.launch_desk(fg);return}
         if a==flows::HOME && self.prefs.home_task {
             if !send(a){self.operation_notice("无法打开任务视图");}
@@ -1526,6 +1562,24 @@ impl App {
             self.text(18,"正在中止组合操作");
             return;
         }
+        if self.direct && !self.test && self.learn.is_none()
+            && (!self.c.universal.exclude.is_empty() || !self.c.universal.volume_only.is_empty()) {
+            if let Some(ctx)=smart::foreground(self.h) {
+                if self.c.universal.restricted(&ctx.exe){
+                    self.g=Default::default();
+                    self.cancel_power();
+                    self.stream_pending=None;
+                    self.desk.take();
+                    if self.pointer.active { self.leave_pointer_silently(); }
+                    if down && self.c.universal.volume_only.contains(&ctx.exe) && !self.paused && !self.test
+                        && GetForegroundWindow() as usize==ctx.window {
+                        if code==self.c.codes[9]{send(6);}
+                        if code==self.c.codes[10]{send(7);}
+                    }
+                    return;
+                }
+            }
+        }
         if self.desk.is_some(){self.desk_key(code,down);return}
         if down {
             self.raw_count += 1;
@@ -1657,7 +1711,7 @@ impl App {
             }
             return;
         }
-        if idx == 5 && (self.ctx.exe=="mivoice.exe" || self.c.global[5]==[0;3])
+        if idx == 5 && self.c.scenes[self.c.selected].policy[5][2]==0 && (self.ctx.exe=="mivoice.exe" || self.c.global[5]==[0;3])
             && self.guard.is_none()
             && self.ctx.window == current
             && current != self.h as usize
@@ -1683,7 +1737,7 @@ impl App {
             }
             return;
         }
-        if self.direct && self.guard.is_none() && smart::immediate(idx, a) {
+        if self.direct && self.guard.is_none() && smart::immediate(idx, a) && !(self.c.system_scene() && matches!(a,[2..=5,0,0])) {
             if down {
                 self.act(a[0], idx);
             }
@@ -1764,6 +1818,8 @@ impl App {
         }
         if GetForegroundWindow() as usize != self.started_for {
             self.g = Default::default();
+            self.erase_pipe.take();
+            self.chat_scroll=None;
         }
         let t = self.clock.elapsed().as_millis() as u64;
         for i in 0..12 {
@@ -1833,7 +1889,8 @@ impl App {
             self.cancel_power();
             return;
         }
-        let action=power_action(start.elapsed().as_millis(),released,warned,!self.prefs.disable_lock);
+        let policy=self.c.scenes[self.c.selected].policy[11];
+        let action=power_action(start.elapsed().as_millis(),released,warned,!self.prefs.disable_lock && policy[2]==0);
         if action==PowerAction::Wait{return}
         if action==PowerAction::Warn{
             self.power_start=Some((start,true));
@@ -1843,7 +1900,7 @@ impl App {
         // Consume the gesture before locking. A later release cannot toggle mute.
         self.cancel_power();
         match action {
-            PowerAction::Mute=>{if send(8){self.text(18,"电源 · 已切换静音");}}
+            PowerAction::Mute=>{if policy[0]==0 && send(8){self.text(18,"电源 · 已切换静音");}}
             PowerAction::Lock=>{
                 self.end_drag();
                 self.stop_motion();
@@ -1966,7 +2023,7 @@ fn main() {
             }
         }
         if !c.fullscreen_added {
-            if c.scenes.len() < 40 && !c.scenes.iter().any(|s| s.name == "视频全屏") {
+            if c.scenes.len() < 43 && !c.scenes.iter().any(|s| s.name == "视频全屏") {
                 c.scenes.push(Config::fullscreen());
             }
             c.fullscreen_added = true;
@@ -2089,6 +2146,9 @@ fn main() {
         }
         if use_q && !c.distinct_keys {
             c.distinct_defaults();
+            if let Err(e)=c.save(&path){alert(nil(),&e.to_string());return;}
+        }
+        if use_q && c.ensure_universal() {
             if let Err(e)=c.save(&path){alert(nil(),&e.to_string());return;}
         }
         let prefs =
@@ -2516,6 +2576,9 @@ fn main() {
                             app.battery_update();
                             if !app.direct {
                                 app.confirm=None;
+                                app.cancel_power();
+                                app.erase_pipe.take();
+                                app.voice_pipe.take();
                                 quarbor::link_lost();
                                 app.stream_pending=None;
                                 app.recall_target=None;
@@ -2535,7 +2598,7 @@ fn main() {
                             app.text(
                                 18,
                                 if app.direct {
-                                    "已连接 · 点键位总览查看操作，长按音量键连续调节"
+                                    "已连接 · 点键位总览查看操作，长按菜单打开快捷面板"
                                 } else {
                                     "正在重连 · 请唤醒遥控器，并关闭其他占用驱动的程序"
                                 },
@@ -2558,6 +2621,7 @@ fn main() {
                         let dev = devices();
                         if dev != app.dev {
                             app.pressed.clear();
+                            app.g=Default::default();
                             app.dev = dev;
                             app.refresh();
                         }

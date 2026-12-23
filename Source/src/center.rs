@@ -219,7 +219,7 @@ fn chat_template() -> Scene {
     keys[8] = [15, 0, 0];
     keys[9] = [6, 0, 16];
     keys[10] = [7, 0, 17];
-    Scene {
+    Scene { policy: Default::default(),
         name: CHAT.into(),
         kind: None,
         apps: vec![],
@@ -227,7 +227,7 @@ fn chat_template() -> Scene {
     }
 }
 fn offer_template(c: &Config) -> bool {
-    c.scenes.len() < 40 && !c.scenes.iter().any(|s| s.name == CHAT)
+    c.scenes.len() < 43 && !c.scenes.iter().any(|s| s.name == CHAT)
 }
 fn apply(c: &Config, changes: Vec<Change>) -> Result<Config, &'static str> {
     let mut next = c.clone();

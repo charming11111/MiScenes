@@ -62,6 +62,9 @@ pub const VK: [u16; 39] = [
 ];
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Scene {
+    // 0 preserves global-first behavior, 1 local only, 2 disabled.
+    #[serde(default)]
+    pub policy: [[u8;3];12],
     #[serde(default)]
     pub kind: Option<usize>,
     #[serde(default)]
@@ -71,6 +74,8 @@ pub struct Scene {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Config {
+    #[serde(default)]
+    pub universal: crate::universal::Rules,
     #[serde(default)]
     pub global:[[usize;3];12],
     #[serde(default)]
@@ -116,7 +121,7 @@ impl Default for Config {
         let mut keys = [[0; 3]; 12];
         keys[5] = [8, 19, 18];
         keys[4] = [1, 9, 0];
-        let video = Scene {
+        let video = Scene { policy: Default::default(),
             kind: None,
             apps: vec![],
             name: "抖音".into(),
@@ -125,7 +130,7 @@ impl Default for Config {
         keys[4] = [12, 11, 23];
         keys[2][2] = 13;
         keys[3][2] = 14;
-        let web = Scene {
+        let web = Scene { policy: Default::default(),
             kind: None,
             apps: vec![],
             name: "网页阅读".into(),
@@ -135,7 +140,7 @@ impl Default for Config {
         keys[2][2] = 16;
         keys[3][2] = 17;
         keys[5] = [8, 19, 18];
-        let media = Scene {
+        let media = Scene { policy: Default::default(),
             kind: None,
             apps: vec![],
             name: "影音播放".into(),
@@ -159,7 +164,7 @@ impl Default for Config {
             smart_ready: false,
             calibrated: false,
             selected: 0,
-            global:Default::default(),flows:Default::default(),
+            universal:Default::default(),global:Default::default(),flows:Default::default(),
             scenes: vec![video, Self::fullscreen(), web, media],
             codes: [38, 40, 37, 39, 13, 93, 36, 166, 0, 175, 174, 95],
         }
@@ -173,7 +178,7 @@ impl Config {
         keys[7] = [10, 0, 0];
         keys[2][2] = 16;
         keys[3][2] = 17;
-        Scene {
+        Scene { policy: Default::default(),
             kind: None,
             apps: vec![],
             name: "视频全屏".into(),
@@ -184,9 +189,9 @@ impl Config {
         self.selected < self.scenes.len()
             && self.flows.len()<=1476 && self.flows.iter().all(|(id,f)| (crate::flows::BASE..crate::flows::BASE+2048).contains(id)&&f.valid())
             && self.global.iter().flatten().all(|&a| a==0 || self.flows.contains_key(&a) || shortcut(a).is_some() || matches!(a,1..=17|20..=26|36..=38))
-            && self.scenes.len() <= 40
+            && self.universal.valid() && self.scenes.len() <= 43
             && self.scenes.iter().enumerate().all(|(i, s)| {
-                !s.name.trim().is_empty()
+                s.policy.iter().flatten().all(|v|*v<=2) && !s.name.trim().is_empty()
                     && s.name.chars().count() <= 24
                     && !s.name.chars().any(char::is_control)
                     && !self.scenes[..i].iter().any(|a| a.name == s.name)
@@ -215,7 +220,7 @@ impl Config {
     }
     pub fn add_scene(&mut self, name: String, copy_keys: bool) {
         let keys = if copy_keys { self.scenes[self.selected].keys } else { [[0; 3]; 12] };
-        self.scenes.push(Scene { name, kind: None, apps: vec![], keys });
+        self.scenes.push(Scene { policy: if copy_keys {self.scenes[self.selected].policy} else {Default::default()}, name, kind: None, apps: vec![], keys });
         self.selected = self.scenes.len() - 1;
     }
     pub fn cycle(&mut self, forward: bool) {
@@ -272,7 +277,7 @@ impl Gesture {
         a: [usize; 3],
         volume: bool,
     ) -> Option<usize> {
-        if matches!(a, [30 | 31, 0, 0]) {
+        if matches!(a, [2..=5 | 30 | 31, 0, 0]) {
             match edge {
                 Some(false) => *self = Self::default(),
                 Some(true) if self.down.is_none() => {
@@ -650,11 +655,12 @@ fn tuned_response() {
 }
 // 0x1MKK: Ctrl/Alt/Shift mask + virtual key. Other values remain preset IDs.
 pub fn shortcut(a: usize) -> Option<Vec<u16>> {
+    if a==0x1853 {return Some(vec![91,83])}
     if !(0x1000..=0x17ff).contains(&a) {
         return None;
     }
     let vk = (a & 255) as u16;
-    if !matches!(vk,8|9|13|32..=40|45|46|48..=57|65..=90|96..=107|109..=123|186..=192|219..=222) {
+    if !matches!(vk,8|9|13|27|32..=40|45|46|48..=57|65..=90|96..=107|109..=123|186..=192|219..=222) {
         return None;
     }
     let mut keys = Vec::new();
@@ -676,12 +682,14 @@ pub fn action_name(a: usize) -> String {
     keys.into_iter()
         .map(|k| {
             match k {
+                91 => "Win",
                 8 => "Backspace",
                 9 => "Tab",
                 13 => "Enter",
                 16 => "Shift",
                 17 => "Ctrl",
                 18 => "Alt",
+                27 => "Esc",
                 32 => "Space",
                 33 => "PgUp",
                 34 => "PgDn",

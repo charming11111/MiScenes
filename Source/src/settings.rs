@@ -171,6 +171,7 @@ impl App {
             self.about_action(id);
             return;
         }
+        if id==327 {self.open_universal();return;}
         if id==326 {self.find_mappings();return;}
         if id==325 {self.page_settings=4;view::update(self);return;}
         if (84..=86).contains(&id) || id == 319 {
@@ -345,6 +346,7 @@ impl App {
                 if !c.flows.is_empty() && MessageBoxW(self.h,w("此配置包含能启动程序和发送快捷键的自动操作。仅导入你信任并已检查的配置。继续吗？").as_ptr(),w("自动操作").as_ptr(),MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES{return}
                 if self.direct {
                     c.codes = self.c.codes;
+                    c.ensure_universal();
                 }
                 if MessageBoxW(
                     self.h,

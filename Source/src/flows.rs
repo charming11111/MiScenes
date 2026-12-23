@@ -23,9 +23,7 @@ impl Flow{
 }
 impl Config{
     pub fn mapped(&self,key:usize)->[usize;3]{
-        let mut a=self.scenes[self.selected].keys[key];
-        for (slot,g) in self.global[key].iter().enumerate(){if *g!=0{a[slot]=*g;}}
-        a
+        std::array::from_fn(|j|self.resolve_slot(&self.scenes[self.selected],key,j))
     }
     pub fn label(&self,a:usize)->String{
         self.flows.get(&a).map(|f|f.name.clone()).unwrap_or_else(||action_name(a))
@@ -48,7 +46,7 @@ pub fn interrupt()->bool {
 }
 static QUEUE:std::sync::Mutex<Vec<Reply>>=std::sync::Mutex::new(Vec::new());
 type Edit=(usize,usize,usize,bool);
-struct Reply{find:bool,center:Option<bool>,run:bool,edit:Option<Edit>,ok:bool,msg:String}
+struct Reply{rules:bool,find:bool,center:Option<bool>,run:bool,edit:Option<Edit>,ok:bool,msg:String}
 unsafe extern "system" fn find_codex(h:HWND,out:isize)->i32{
     use windows_sys::Win32::System::Threading::*;
     if IsWindowVisible(h)==0||GetWindowTextLengthW(h)==0||!GetWindow(h,GW_OWNER).is_null(){return 1}
@@ -131,6 +129,9 @@ impl App{
                 if self.c.scenes[self.c.selected].kind!=Some(9)&&self.c.global[5][0]==0{keys[0]=29;}
             }else{keys[2]=WAKE;}
         }
+        for j in 0..3 {
+            if self.c.scenes[self.c.selected].policy[k][j]!=0 {keys[j]=self.c.mapped(k)[j];}
+        }
         keys
     }
     pub(super) fn effective(&self,k:usize)->[usize;3]{
@@ -139,7 +140,8 @@ impl App{
         if self.c.auto&&self.blocked&&unsafe{GetForegroundWindow()}!=self.h{
             let mut fallback=if self.direct&&matches!(k,8..=10){smart::direct_fallback(k)}else{[0;3]};
             for j in 0..3{
-                if self.c.global[k][j]!=0||matches!(keys[j],HOME|WAKE|26|desktop::OPEN){fallback[j]=keys[j];}
+                if self.c.global[k][j]!=0 {fallback[j]=self.c.global[k][j];}
+                else if matches!(keys[j],HOME|WAKE|26|desktop::OPEN){fallback[j]=keys[j];}
             }
             return fallback
         }
@@ -155,6 +157,13 @@ impl App{
         EDITING.store(true,Ordering::Release);
         EnableWindow(self.h,0);
         self.flow_process(vec!["--flow-edit".into(),if app{"app"}else{"sequence"}.into(),caption],data,Some((i,k,slot,p.global)));
+    }
+    pub(super) unsafe fn open_universal(&mut self){
+        if editing(){return}
+        EDITING.store(true,Ordering::Release);
+        EnableWindow(self.h,0);
+        self.g=Default::default();
+        self.flow_process(vec!["--flow-rules".into()],serde_json::to_string(&self.c.universal).unwrap(),None);
     }
     pub(super) unsafe fn find_mappings(&mut self){
         if editing(){return}
@@ -203,13 +212,25 @@ impl App{
             })();
             if running {*RUN.lock().unwrap()=Running::Idle;}
             let (ok,msg)=match r{Ok(o)=>(o.status.success(),String::from_utf8_lossy(&o.stdout).into_owned()),Err(e)=>(false,e.to_string())};
-            QUEUE.lock().unwrap().push(Reply{find:args[0]=="--flow-find",center:(args[0]=="--center").then(||args[1]=="panel"),run:args[0]=="--flow-run",edit,ok,msg});
+            QUEUE.lock().unwrap().push(Reply{rules:args[0]=="--flow-rules",find:args[0]=="--flow-find",center:(args[0]=="--center").then(||args[1]=="panel"),run:args[0]=="--flow-run",edit,ok,msg});
             PostMessageW(window as HWND,DONE,0,0);
         });
     }
     pub(super) unsafe fn flow_done(&mut self){
-        let Some(Reply{find,center,run,edit,ok,msg})=QUEUE.lock().unwrap().pop() else{return};
-        if find||edit.is_some()||center.is_some(){EnableWindow(self.h,1);SetForegroundWindow(self.h);EDITING.store(false,Ordering::Release);}
+        let Some(Reply{rules,find,center,run,edit,ok,msg})=QUEUE.lock().unwrap().pop() else{return};
+        if rules||find||edit.is_some()||center.is_some(){EnableWindow(self.h,1);SetForegroundWindow(self.h);EDITING.store(false,Ordering::Release);}
+        if rules {
+            if !ok {alert(self.h,"无法打开通用控制设置。");}
+            else if !msg.trim().is_empty(){
+                match serde_json::from_str::<universal::Rules>(&msg) {
+                    Ok(value) if value.valid()=>{
+                        let mut c=self.c.clone();c.universal=value;self.commit(c);
+                    }
+                    _=>alert(self.h,"排除规则无效，原设置已保留。")
+                }
+            }
+            return
+        }
         if find {
             if !ok { alert(self.h,"无法打开映射搜索"); }
             return;
@@ -228,7 +249,7 @@ impl App{
             let mut c=self.c.clone();
             let id=(BASE..BASE+2048).find(|x|!c.flows.contains_key(x)).unwrap();
             c.flows.insert(id,f);
-            if global{c.global[k][j]=id;}else{c.scenes[i].keys[k][j]=id;}
+            if global{c.global[k][j]=id;}else{c.scenes[i].policy[k][j]=1;c.scenes[i].keys[k][j]=id;}
             self.commit(c);
         }
     }
@@ -290,12 +311,12 @@ fn flow_compatibility(){
 fn mapping_index(c:&Config,direct:bool)->serde_json::Value {
     let mut rows=Vec::new();
     for scene in &c.scenes {
-        let power=direct&&scene.keys[11]==[0;3]&&c.global[11]==[0;3];
+        let power=direct&&scene.policy[11][0]==0 && (0..3).all(|j|c.resolve_slot(scene,11,j)==0);
         let effective=|i:usize,j:usize| if power&&i==11&&j==0 {8}
-            else if c.global[i][j]!=0{c.global[i][j]}else{scene.keys[i][j]};
+            else {c.resolve_slot(scene,i,j)};
         for (i,key) in KEYS.iter().enumerate(){
             for (j,gesture) in ["单击","双击","长按"].iter().enumerate(){
-                let a=scene.keys[i][j];let g=c.global[i][j];
+                let a=scene.keys[i][j];let g=if scene.policy[i][j]==0 {c.global[i][j]}else{0};
                 let action=effective(i,j);
                 if action==0 {continue}
                 let mut note=if power&&i==11 {"默认".to_string()}else if g==0 {String::new()}else if a!=0&&a!=g {format!("冲突 · 覆盖 {}",c.label(a))}else{"全局".to_string()};

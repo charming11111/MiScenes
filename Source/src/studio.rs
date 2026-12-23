@@ -226,7 +226,7 @@ impl Canvas {
         .enumerate()
         {
             let y = 187 + i as i32 * 72;
-            let id = if lock && i == 2 { 306 } else { 10 + i };
+            let id = 10 + i;
             let hover = v.hover == id;
             let row = [492, y, 372, 62];
             v.hits.push((id, row));
@@ -253,9 +253,12 @@ impl Canvas {
             self.txt(552, y + 6, 80, name, 15, INK, true);
             self.txt(552, y + 28, 88, &hints[i], 12, SOFT, false);
             let a = keys[i];
-            let custom = if v.c.global[k][i]!=0{format!("全局 · {}",v.c.label(a))}else{v.c.label(a)};
+            let policy=v.c.scenes[v.c.selected].policy[k][i];
+            let custom = if policy==0 && v.c.global[k][i]!=0{format!("全局 · {}",v.c.label(a))}else{v.c.label(a)};
             let text = match (i, a) {
-                _ if v.c.global[k][i]!=0=>&custom,
+                _ if policy==2=>"已禁用",
+                _ if policy==1 || v.c.global[k][i]!=0=>&custom,
+                (2,0) if v.c.system_scene() && k<4 && matches!(keys,[2..=5,0,0])=>"连续移动",
                 (2,0) if k==8 && !v.prefs.disable_desk=>"快捷面板",
                 (0,0) if k==6 && v.prefs.home_task=>"任务视图 (Win+Tab)",
                 (0,0) if k==6 && v.prefs.home_codex=>"唤起 Codex",
@@ -476,7 +479,15 @@ impl Canvas {
             }
         }
         self.btn(v,457,[232,519,165,36],if p.global{"编辑范围 · 全局"}else{"编辑范围 · 当前场景"},TINT,BLUE);
-        self.txt(407,528,476,if p.global{"全局优先 · 选“不追加动作”恢复各场景原映射"}else if v.c.global[v.key][p.slot]!=0{"全局映射已覆盖此手势 · 点击左侧切换编辑范围"}else{"点击左侧切换范围 · 仅覆盖当前手势"},13,SOFT,false);
+        if p.global {
+            self.txt(407,528,476,"仅覆盖继承全局的手势 · 选择不追加动作可取消全局设置",13,SOFT,false);
+        } else {
+            let policy=v.c.scenes[v.c.selected].policy[v.key][p.slot];
+            for (j,text) in ["继承全局","仅用本场景","禁用手势"].iter().enumerate(){
+                let active=policy as usize==j;
+                self.btn(v,458+j,[407+j as i32*158,519,150,36],text,if active{BLUE}else{TINT},if active{WHITE}else{BLUE});
+            }
+        }
     }
 }
 #[test]

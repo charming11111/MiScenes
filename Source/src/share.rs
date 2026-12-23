@@ -17,11 +17,11 @@ fn unique(c:&Config,base:&str)->String{
 fn single(c:&Config)->Config{
     let mut x=c.clone();
     x.scenes=vec![x.scenes.remove(x.selected)];x.selected=0;
-    x.scenes[0].kind=None;x.codes=[0;12];x.global=[[0;3];12];x.prune();x
+    x.universal=Default::default();x.scenes[0].kind=None;x.codes=[0;12];x.global=[[0;3];12];x.prune();x
 }
 fn merge(c:&Config,mut src:Config)->Result<Config,String>{
     let mut out=c.clone();
-    if !src.valid()||out.scenes.len()+src.scenes.len()>40{return Err("配置无效或超过 40 个场景".into())}
+    if !src.valid()||out.scenes.len()+src.scenes.len()>43{return Err("配置无效或超过 43 个场景".into())}
     src.global=[[0;3];12];src.prune();
     let mut ids=BTreeMap::new();
     for (id,flow) in src.flows{
@@ -125,20 +125,24 @@ impl App{
                     let n=menu(self.h,&["单击".into(),"双击".into(),"长按".into()]);if n==0{return Ok(())}
                     let code=fresh(&c)?;c.flows.insert(code,src.flows.remove(&flows::BASE).unwrap());
                     c.scenes[i].keys[self.key()][n-1]=code;
+                    c.scenes[i].policy[self.key()][n-1]=1;
                     format!("覆盖 {} · {} · {}",c.scenes[i].name,KEYS[self.key()],["单击","双击","长按"][n-1])
                 };
                 if !ask(self.h,&format!("{title}\n{summary}{note}\n导入内容可能执行操作，请仅使用已检查过的可信文件。继续吗？")){return Ok(())}
             }
             5|6=>{
-                let stock:Config=serde_json::from_slice(STOCK).map_err(|_|"模板不可用")?;
+                let mut stock:Config=serde_json::from_slice(STOCK).map_err(|_|"模板不可用")?;
+                stock.distinct_defaults();
+                stock.ensure_universal();
                 if id==5{
                     let scene=stock.scenes.iter().find(|s|s.kind.is_some()&&s.kind==c.scenes[i].kind).ok_or("请选择内置场景")?;
                     if !ask(self.h,"恢复此场景的原始按键？应用关联和全局按键不变。"){return Ok(())}
                     c.scenes[i].keys=scene.keys;
+                    c.scenes[i].policy=scene.policy;
                 }else{
                     let n=menu(self.h,&stock.scenes.iter().map(|s|s.name.clone()).collect::<Vec<_>>());
                     if n==0{return Ok(())}
-                    if c.scenes.len()>=40{return Err("场景已满".into())}
+                    if c.scenes.len()>=43{return Err("场景已满".into())}
                     let mut scene=stock.scenes[n-1].clone();scene.kind=None;scene.apps.clear();scene.name=unique(&c,&scene.name);
                     c.scenes.push(scene);c.selected=c.scenes.len()-1;
                 }
