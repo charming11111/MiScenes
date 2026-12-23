@@ -18,6 +18,7 @@ pub struct Prefs {
     pub quiet_battery: bool,
     pub drag: bool,
     pub disable_lock: bool,
+    pub no_field_voice: bool,
     pub computer_mic: bool,
     pub silent_mic: bool,
     pub home_codex:bool,
@@ -201,6 +202,7 @@ impl App {
                     _ => (true,false),
                 };
             },
+            328=>next.no_field_voice=!next.no_field_voice,
             321=>next.voice_codex=!next.voice_codex,
             311 => next.disable_updates = !next.disable_updates,
             307 => next.computer_mic = !next.computer_mic,

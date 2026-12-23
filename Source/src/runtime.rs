@@ -72,18 +72,35 @@ impl Drop for Watch {
         }
     }
 }
-// Scroll the document viewport without moving the caret or replacing a selection.
-pub unsafe fn scroll_notepad(fg:HWND,down:bool,page:bool)->bool{
+pub unsafe fn notepad_editor(fg:HWND)->Option<HWND>{
     let mut info:GUITHREADINFO=zeroed();
     info.cbSize=size_of::<GUITHREADINFO>() as u32;
     let tid=GetWindowThreadProcessId(fg,nil());
-    if tid==0 || GetGUIThreadInfo(tid,&mut info)==0{return false;}
+    if tid==0 || GetGUIThreadInfo(tid,&mut info)==0{return None;}
     let edit=info.hwndFocus;
-    if edit.is_null() || GetAncestor(edit,GA_ROOT)!=fg{return false;}
+    if edit.is_null() || GetAncestor(edit,GA_ROOT)!=fg{return None;}
     let mut buf=[0u16;96];
     let n=GetClassNameW(edit,buf.as_mut_ptr(),96);
     let class=String::from_utf16_lossy(&buf[..n.max(0) as usize]).to_ascii_lowercase();
-    if !(class.starts_with("richedit") || (class=="edit" && GetWindowLongW(edit,GWL_STYLE)&4!=0)){return false;}
+    if !(class.starts_with("richedit") || (class=="edit" && GetWindowLongW(edit,GWL_STYLE)&4!=0)){return None;}
+    (GetForegroundWindow()==fg).then_some(edit)
+}
+// Never repeat Backspace
+// after clearing a selection, even if the remote is still held.
+pub unsafe fn notepad_selected(fg:HWND)->bool {
+    let Some(edit)=notepad_editor(fg) else{return false};
+    if GetWindowLongW(edit,GWL_STYLE)&(0x800|0x20)!=0{return false}
+    let (mut start,mut end)=(0u32,0u32);
+    let mut result=0usize;
+    const GET_SELECTION:u32=0x00b0;
+    if SendMessageTimeoutW(edit,GET_SELECTION,&mut start as *mut _ as usize,
+        &mut end as *mut _ as isize,SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&mut result)==0
+        ||start==end||notepad_editor(fg)!=Some(edit){return false}
+    true
+}
+// Scroll the document viewport without moving the caret or replacing a selection.
+pub unsafe fn scroll_notepad(fg:HWND,down:bool,page:bool)->bool{
+    let Some(edit)=notepad_editor(fg) else{return false};
     GetForegroundWindow()==fg && PostMessageW(edit,WM_VSCROLL,usize::from(down)+2*usize::from(page),0)!=0
 }
 pub unsafe fn editing(fg: HWND) -> bool {

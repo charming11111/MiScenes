@@ -651,7 +651,7 @@ impl Canvas {
         self.btn(v,323,[526,64,175,36],"应用适配中心",TINT,BLUE);
         self.btn(v,324,[712,64,165,36],"自定义快捷面板",TINT,BLUE);
         self.rect([244, 108, 635, 180], 16, WHITE);
-        self.txt(245, 286, 320, "语音、鼠标与提示", 15, SOFT, true);
+        self.btn(v,328,[244,287,194,29],if v.prefs.no_field_voice{"全局语音输入 · 关"}else{"全局语音输入 · 开"},TINT,BLUE);
         self.btn(v,320,[445,287,198,29],if v.prefs.home_task{"主页 · 任务视图"}else if v.prefs.home_codex{"主页 · 唤起 Codex"}else{"主页 · 关"},TINT,BLUE);
         self.btn(v,321,[650,287,226,29],if v.prefs.voice_codex{"长按话筒唤起 Codex · 开"}else{"长按话筒唤起 Codex · 关"},TINT,BLUE);
         self.rect([244, 318, 635, 240], 16, WHITE);

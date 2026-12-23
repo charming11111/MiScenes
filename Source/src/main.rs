@@ -3,6 +3,7 @@ mod battery;
 mod desktop;
 mod center;
 mod input_guard;
+mod field;
 mod playback;
 mod share;
 mod flows;
@@ -381,6 +382,7 @@ struct App {
     author_busy: bool,
     waiting_erase: Option<(Instant,usize)>,
     waiting_hold: Option<(Instant,usize,bool)>,
+    field: field::State,
     stream_pending: Option<(Instant, usize)>,
     battery: Option<u8>,
     settings: bool,
@@ -1078,6 +1080,7 @@ impl App {
     unsafe fn sync(&mut self) {
         let fg=GetForegroundWindow() as usize;
         if self.ctx.window!=0 && fg!=self.ctx.window {
+            self.field_on_switch();
             self.waiting_hold=None;
             self.cancel_power();
             self.g=Default::default();
@@ -1250,8 +1253,7 @@ impl App {
                 }
                 TYPE_START=>{
                     if self.pressed.contains(&self.c.codes[5]){
-                        if self.prefs.computer_mic {send_keys(&[91,72],fg);}
-                        else if !self.author_busy {
+                        if !self.author_busy {
                             self.stream_pending=Some((Instant::now()-std::time::Duration::from_millis(220),fg as usize));
                             SetTimer(self.h,PULSE,20,None);
                         }else{self.operation_notice("正在收尾 · 请稍候");}
@@ -1685,6 +1687,7 @@ impl App {
             self.waiting_hold=None;
             if self.recall_target.is_some_and(|x|x.1){self.recall_target=None;KillTimer(self.h,64);}
             self.stream_pending = None;
+            self.release_draft();
             quarbor::remote_audio::finish(true);
             if let Some(mut pipe) = self.voice_pipe.take() {
                 use std::io::Write;
@@ -1850,6 +1853,7 @@ impl App {
         if self.guard.is_some() && GetForegroundWindow() != self.h {
             return;
         }
+        if self.field_edge(idx,down,current){return;}
         if self.direct && self.c.auto && self.c.universal.enabled && self.guard.is_none()
             && self.ctx.window==current && self.blocked && self.c.global[idx]==[0;3] {
             if let Some(keys)=shell_hold(&self.ctx.exe,idx){
@@ -1965,6 +1969,7 @@ impl App {
                 None=>{}
             }
         }
+        self.field_tick();
         if let Some((t, target)) = self.stream_pending {
             if self.author_busy
                 || self.paused
@@ -1980,20 +1985,22 @@ impl App {
                 self.stream_pending = None;
                 use std::os::windows::process::CommandExt;
                 let search=self.c.auto && self.c.universal.enabled && self.blocked &&
-                    self.ctx.window==target && shell_hold(&self.ctx.exe,5).is_some() && !self.prefs.computer_mic;
-                if search || self.use_stream() {
+                    self.ctx.window==target && shell_hold(&self.ctx.exe,5).is_some();
+                let field=self.field.running;
+                if field || search || self.use_stream() {
                     if let Ok(mut child) =
                         std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
                             .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })
                             .arg(target.to_string())
                             .env("MI_LAUNCH_MS",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string())
-                            .arg(if search{"--search-voice"}else{"--stream"})
+                            .env("MI_FIELD_SUBMIT",if search||field&&self.field_submit(){"1"}else{"0"})
+                            .arg(if field {if self.prefs.computer_mic {"--field-pc"}else{"--field"}}else if search{if self.prefs.computer_mic{"--field-pc"}else{"--search-voice"}}else{"--stream"})
                             .stdin(std::process::Stdio::piped())
                             .creation_flags(0x08000000)
                             .spawn()
                     {
                         self.author_busy = true;
-                        quarbor::remote_audio::arm(child.stdin.take().unwrap());
+                        if (field||search) && self.prefs.computer_mic {self.voice_pipe=child.stdin.take();}else{quarbor::remote_audio::arm(child.stdin.take().unwrap());}
                         let win = self.h as usize;
                         std::thread::spawn(move || {
                             let status = child.wait().ok().and_then(|s| s.code()).unwrap_or(6);
@@ -2065,7 +2072,7 @@ impl App {
                 self.act(a, i);
             }
         }
-        if self.waiting_erase.is_none() && self.waiting_hold.is_none() && self.stream_pending.is_none() && self.g.iter().all(|x| !x.busy()) {
+        if !self.field_busy() && self.waiting_erase.is_none() && self.waiting_hold.is_none() && self.stream_pending.is_none() && self.g.iter().all(|x| !x.busy()) {
             KillTimer(self.h, PULSE);
         }
     }
@@ -2539,6 +2546,7 @@ fn main() {
             author_busy: false,
             waiting_erase: None,
             waiting_hold: None,
+            field: Default::default(),
             stream_pending: None,
             battery: None,
             settings: false,
@@ -2785,6 +2793,7 @@ fn main() {
                             && app.stopping_voice == Some(msg.lParam as usize);
                         app.stopping_voice = None;
                         if (100..200).contains(&msg.wParam) {
+                            app.field_result(msg.wParam);
                             app.erase_pipe.take();
                             quarbor::remote_audio::finish(false);
                             app.voice_pipe.take();
@@ -2801,7 +2810,7 @@ fn main() {
                         }
                         let problem=match msg.wParam {
                             153=>"Windows 搜索框未聚焦 · 请重新打开搜索",
-                            154=>"Windows 听写未接入虚拟麦克风",
+                            154=>"听写设置 → 选择默认麦克风 → CABLE Output",
                             155=>"系统听写未返回文字 · 请检查听写浮窗",
                             119|129=>"转写失败 · 按返回关闭提示",
                             151=>"已关闭录音提示 · 可以重新听写",
@@ -2852,6 +2861,8 @@ fn main() {
                                 111 => "遥控器音频不可用 · 检查 VB-CABLE 和解码器",
                                 112 => "未收到遥控器音频 · 请重新按住话筒",
                                 113 => "请检查系统默认麦克风是否恢复",
+                                159 => "听写已结束 · 方向键移动，返回键删除",
+                                153..=155=>problem,
                                 114 => "遥控器收音已结束",
                                 115..=119 | 131..=134 | 151 | 152 | 156 => problem,
                                 109 => "已结束听写",

@@ -75,7 +75,7 @@ partial class MiVoice {
             int count=GetKeyboardLayoutList(layouts.Length,layouts);
             for(int i=0;i<count;i++){
                 if((layouts[i].ToInt64()&65535)!=0x804)continue;
-                if(!IsOwner(h,"SearchHost","SearchApp"))return;
+                if(GetForegroundWindow()!=h)return;
                 applied=layouts[i];Switch(applied);
                 SearchReport("Chinese layout="+(GetKeyboardLayout(thread)==applied));
                 break;
@@ -95,42 +95,7 @@ partial class MiVoice {
         if(edit==null||edit.Current.IsPassword||!edit.Current.IsEnabled||GetForegroundWindow()!=h)return 53;
         if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(65);}
         if(!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h)return 53;
-        object val;
-        var value=edit.TryGetCurrentPattern(ValuePattern.Pattern,out val)?(ValuePattern)val:null;
-        var initial=value==null?null:value.Current.Value;
-        using(var stream=new AudioBridge(released)){
-            int rc=stream.Open();
-            if(rc!=0){SearchReport("bridge "+rc);return rc;}
-            SearchReport("bridge ready, released="+released.WaitOne(0)+" foreground="+(GetForegroundWindow()==h));
-            if(released.WaitOne(0)||GetForegroundWindow()!=h)return 2;
-            using(var language=new SearchLanguage(h))
-            {
-                edit=ById(A.FromHandle(h),"SearchTextBox");
-                if(edit==null||GetForegroundWindow()!=h)return 53;
-                if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(80);}
-                SearchReport("edit focused="+edit.Current.HasKeyboardFocus);
-                if(!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h)return 53;
-                if(!Chord(72,false))return 53;
-                SearchReport("focus OK, Win+H");
-                var t=Stopwatch.StartNew();
-                while(t.ElapsedMilliseconds<1300&&GetForegroundWindow()==h)Thread.Sleep(45);
-                if(GetForegroundWindow()!=h)return 2;
-                stream.Invoked();stream.StartCue();
-                bool changed=false;
-                while(!released.WaitOne(60)){
-                    if(GetForegroundWindow()!=h||t.ElapsedMilliseconds>=60000)return 9;
-                    if(value!=null)changed|=initial!=value.Current.Value;
-                }
-                if(!stream.Drain())return 12;
-                for(int n=0;n<12&&!changed&&value!=null&&GetForegroundWindow()==h;n++){
-                    Thread.Sleep(85);changed=initial!=value.Current.Value;
-                }
-                stream.Stopped();
-                SearchReport("changed="+changed+" valueSupported="+(value!=null));
-                if(!changed&&value!=null)return 55;
-                return 14;
-            }
-        }
+        return FieldVoice(h,false);
     }
     static bool Match(string n,bool stop){
         string label=(n??"").Trim().ToLowerInvariant();
@@ -788,6 +753,8 @@ partial class MiVoice {
             var editor=new Thread(()=>{flowRc=FlowWindow.MainFlow(args);});
             editor.SetApartmentState(ApartmentState.STA);editor.Start();editor.Join();return flowRc;
         }
+        if(args.Length==1&&args[0]=="--field-check")return CheckFieldAudio();
+        if(args.Length==1&&args[0]=="--terminal-draft"){SetProcessDPIAware();return TerminalDraft();}
         if(args.Length==1&&args[0]=="--test-channel")return AudioBridge.SignalTest(AudioBridge.Pair())?0:1;
         if(args.Length==1&&args[0]=="--health"){Console.WriteLine(VoiceHealth.Report());return 0;}
         if(args.Length==1&&args[0]=="--test-routes"){
@@ -867,6 +834,10 @@ partial class MiVoice {
             }
             if(args.Length==2&&(args[1]=="--start-all"||args[1]=="--start-pinned"))
                 return FocusGroup(h,args[1]=="--start-all");
+            if(args.Length==2&&(args[1]=="--field"||args[1]=="--field-pc")){
+                try{int rc=FieldVoice(h,args[1]=="--field-pc");SearchReport("field exit="+rc);return rc;}
+                catch(Exception ex){SearchReport("field error="+ex.GetType().Name);return 6;}
+            }
             if(args.Length==2&&args[1]=="--search-voice"){
                 try{int code=SearchVoice(h,released);SearchReport("exit="+code);return code;}
                 catch(Exception ex){SearchReport("exception="+ex.GetType().Name);return 6;}
