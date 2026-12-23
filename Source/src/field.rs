@@ -538,11 +538,53 @@ impl App {
             || self.field.repeat.is_some()
     }
     pub(super) fn field_result(&mut self, status: usize) {
-        if !self.field.running {
+        self.field.finish(status);
+    }
+}
+impl State {
+    fn finish(&mut self, status: usize) {
+        if !self.running {
             return;
         }
-        self.field.running = false;
-        self.field.ready = self.field.active && status == 114;
+        self.running = false;
+        self.ready = self.active && status == 114;
+        if !matches!(status, 114 | 159 | 155) {
+            self.active = false;
+            self.repeat = None;
+            self.pending = false;
+            self.tap = None;
+        }
+    }
+}
+#[test]
+fn canceled_start_cannot_send_or_keep_editing() {
+    for status in [102, 106, 111, 112, 154] {
+        let mut s = State {
+            active: true,
+            running: true,
+            ready: true,
+            pending: true,
+            tap: Some(Instant::now()),
+            ..Default::default()
+        };
+        s.finish(status);
+        assert!(!s.running && !s.active && !s.ready && !s.pending && s.tap.is_none());
+        s.finish(114);
+        assert!(!s.ready);
+    }
+    for (active, status, ready) in [
+        (false, 114, false),
+        (true, 114, true),
+        (true, 159, false),
+        (true, 155, false),
+    ] {
+        let mut s = State {
+            active,
+            running: true,
+            ..Default::default()
+        };
+        s.finish(status);
+        assert_eq!(s.ready, ready);
     }
 }
 unsafe fn note_send(h: usize, edit: usize, k: usize, select: bool) -> bool {

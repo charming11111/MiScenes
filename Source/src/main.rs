@@ -1981,6 +1981,7 @@ impl App {
                 || !self.pressed.contains(&self.c.codes[5])
             {
                 self.stream_pending = None;
+                self.field_result(102);
             } else if t.elapsed().as_millis() >= 220 {
                 self.stream_pending = None;
                 use std::os::windows::process::CommandExt;
@@ -2011,6 +2012,9 @@ impl App {
                                 target as isize,
                             );
                         });
+                    } else {
+                        self.field_result(106);
+                        self.operation_notice("未能启动语音组件 · 请检查 MiVoice.exe");
                     }
                 }
             }
