@@ -20,7 +20,7 @@ impl Drop for Physical {
 #[derive(Default)]
 pub(super) struct Nav {
     side: bool,
-    moved: bool,
+    closing: bool,
     pipe: Option<std::process::ChildStdin>,
 
     held: Option<(usize, usize, Instant, Instant)>,
@@ -35,7 +35,7 @@ impl Nav {
             }
             self.pipe = None;
         }
-        if k >= 4 {
+        if k >= 4 && k != 8 {
             return;
         }
         if let Ok(mut child) = std::process::Command::new(path.with_file_name("MiVoice.exe"))
@@ -152,6 +152,9 @@ unsafe fn close_player(h: HWND) {
         {
             return;
         }
+        if GetWindowRect(h, &mut r) == 0 || !player(h) || covers_monitor(h) {
+            return;
+        }
         let hit = title_button(h, &r, dpi);
         if let Some(at) = hit {
             let mut now: RECT = zeroed();
@@ -165,6 +168,40 @@ unsafe fn close_player(h: HWND) {
                 && cur.x == p.x
                 && cur.y == p.y
             {
+                // Briefly mark the verified close control, without activating another window.
+                let dc = GetWindowDC(h);
+                if !dc.is_null() {
+                    let brush = CreateSolidBrush(0x00ff9f28);
+                    if !brush.is_null() {
+                        let x = at.x - r.left;
+                        let y = at.y - r.top;
+                        for d in dpi / 6..dpi / 6 + 3 {
+                            FrameRect(
+                                dc,
+                                &RECT {
+                                    left: x - d,
+                                    top: y - d,
+                                    right: x + d,
+                                    bottom: y + d,
+                                },
+                                brush,
+                            );
+                        }
+                        DeleteObject(brush);
+                        GdiFlush();
+                    }
+                    ReleaseDC(h, dc);
+                    std::thread::sleep(std::time::Duration::from_millis(140));
+                    InvalidateRect(h, std::ptr::null(), 0);
+                }
+                if GetForegroundWindow() != h
+                    || GetCursorPos(&mut cur) == 0
+                    || cur.x != p.x
+                    || cur.y != p.y
+                    || !owns(h, at)
+                {
+                    return;
+                }
                 SetCursorPos(at.x, at.y);
                 std::thread::sleep(std::time::Duration::from_millis(45));
                 if GetForegroundWindow() == h
@@ -201,7 +238,7 @@ fn find_cross(w: i32, h: i32, dpi: i32, bright: impl Fn(i32, i32) -> bool) -> Op
             for d in 2..=radius {
                 for sx in [-1, 1] {
                     for sy in [-1, 1] {
-                        if bright(x + sx * d, y + sy * d) {
+                        if (-1..=1).any(|dx| bright(x + sx * d + dx, y + sy * d)) {
                             n += 1
                         }
                     }
@@ -216,13 +253,12 @@ fn find_cross(w: i32, h: i32, dpi: i32, bright: impl Fn(i32, i32) -> bool) -> Op
                 continue;
             }
             // Require the neighbouring maximize/restore icon, never text alone.
-            let mid = x - dpi * 46 / 96;
-            if mid < radius * 2 {
-                continue;
-            }
-            if !(-radius * 2..=-radius).any(|d| bright(mid + d, y))
-                || !(radius..=radius * 2).any(|d| bright(mid + d, y))
-            {
+            if ![46, 36].iter().any(|spacing| {
+                let mid = x - dpi * spacing / 96;
+                mid >= radius * 2
+                    && (-radius * 2..=-radius).any(|d| bright(mid + d, y))
+                    && (radius..=radius * 2).any(|d| bright(mid + d, y))
+            }) {
                 continue;
             }
             if best.is_none_or(|(_, _, score)| score < n) {
@@ -283,48 +319,6 @@ unsafe fn title_button(h: HWND, r: &RECT, dpi: i32) -> Option<POINT> {
     ReleaseDC(nil(), dc);
     result
 }
-unsafe fn navigate(h: HWND, k: usize, step: i32, side: bool) {
-    let _physical = Physical::enter();
-    let mut r: RECT = zeroed();
-    let mut p: POINT = zeroed();
-    if GetWindowRect(h, &mut r) == 0
-        || GetCursorPos(&mut p) == 0
-        || r.right - r.left < 400
-        || r.bottom - r.top < 220
-        || GetForegroundWindow() != h
-    {
-        return;
-    }
-    if GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0 {
-        return;
-    }
-    let inside = owns(h, p);
-    if k == 4 {
-        if inside
-            && p.y > r.top + 60
-            && (!side || (p.y < r.bottom - 58 && p.x > r.left + (r.right - r.left) / 2))
-        {
-            pointer::send_mouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
-        }
-        return;
-    }
-    if !inside {
-        p.x = r.left + (r.right - r.left) / 2;
-        p.y = r.top + (r.bottom - r.top) / 2;
-    }
-    match k {
-        0 => p.y -= step,
-        1 => p.y += step,
-        2 => p.x -= step,
-        3 => p.x += step,
-        _ => {}
-    }
-    p.x = p.x.clamp(r.left + 12, r.right - 12);
-    p.y = p.y.clamp(r.top + 65, r.bottom - 14);
-    if owns(h, p) {
-        SetCursorPos(p.x, p.y);
-    }
-}
 impl App {
     unsafe fn qq_enabled(&self, h: usize, k: usize) -> bool {
         let s = &self.c.scenes[self.c.selected];
@@ -346,11 +340,22 @@ impl App {
             && GetForegroundWindow() as usize == h
     }
     pub(super) unsafe fn tencent_edge(&mut self, k: usize, down: bool, h: usize) -> bool {
+        if k == 7 && self.field.qq.closing {
+            if !down {
+                self.field.qq.closing = false;
+            }
+            return true;
+        }
         if !down && self.field.qq.held.is_some_and(|v| v.1 == k) {
             let (origin, _, start, _) = self.field.qq.held.take().unwrap();
             if origin == h && k == 7 && self.qq_enabled(h, k) && player(h as HWND) {
                 if start.elapsed().as_millis() >= 800 {
+                    self.field.qq.pipe = None;
+                    self.field.qq.side = false;
                     close_player(h as HWND);
+                } else if self.field.qq.side {
+                    self.field.qq.pipe = None;
+                    self.field.qq.side = false;
                 } else {
                     send_keys(&[27], h as HWND);
                 }
@@ -394,9 +399,20 @@ impl App {
             }
         }
         let nav = &mut self.field.qq;
+        if main && nav.side {
+            nav.pipe = None;
+            nav.side = false;
+        }
         if main && k == 5 && down {
             nav.pipe = None;
             nav.held = None;
+        }
+        if main && k == 8 {
+            if down {
+                nav.held = None;
+                nav.key(&self.path, h, 8);
+            }
+            return true;
         }
         if main && k == 7 && nav.pipe.is_some() {
             if down {
@@ -422,6 +438,7 @@ impl App {
         }
         if !main && (nav.side || k == 8) && covers_monitor(w) {
             nav.side = false;
+            nav.pipe = None;
             nav.held = None;
             if k == 8 {
                 return true;
@@ -434,10 +451,13 @@ impl App {
             if down {
                 nav.side = !nav.side;
                 nav.held = None;
-                nav.moved = false;
+                nav.pipe = None;
+                if nav.side {
+                    nav.key(&self.path, h, 8);
+                }
                 if !self.prefs.hide_osd {
                     view::osd::notice(if nav.side {
-                        "手动选集 · 方向键移动，OK 点击"
+                        "选集 · 方向键选择，OK 确认"
                     } else {
                         "播放控制"
                     });
@@ -445,43 +465,15 @@ impl App {
             }
             return true;
         }
-        if !main && nav.side && k == 7 {
+        if !main && nav.side && k <= 4 {
             if down {
-                nav.side = false;
-                if !self.prefs.hide_osd {
-                    view::osd::notice("播放控制");
-                }
-                nav.held = None;
-            }
-            return true;
-        }
-        if !main && nav.side && matches!(k, 9 | 10) {
-            if down {
-                let mut pt: POINT = zeroed();
-                if GetCursorPos(&mut pt) != 0 && owns(w, pt) {
-                    send(if k == 9 { 20 } else { 21 });
-                }
-            }
-            return true;
-        }
-        if (main || nav.side) && k <= 4 {
-            if down {
-                if nav.side && k == 4 && !nav.moved {
-                    return true;
-                }
-                if k < 4 {
-                    nav.moved = true;
-                }
-                navigate(w, k, 36, nav.side);
-                if k == 4 && nav.side {
-                    nav.side = false;
-                }
+                nav.key(&self.path, h, k);
                 if k < 4 {
                     nav.held = Some((
                         h,
                         k,
                         Instant::now(),
-                        Instant::now() + std::time::Duration::from_millis(260),
+                        Instant::now() + std::time::Duration::from_millis(300),
                     ));
                     SetTimer(self.h, PULSE, 25, None);
                 }
@@ -489,7 +481,7 @@ impl App {
             return true;
         }
         if !main && k == 7 {
-            if down && nav.held.is_none() {
+            if down && !nav.held.is_some_and(|v| v.1 == 7) {
                 nav.held = Some((h, k, Instant::now(), Instant::now()));
                 SetTimer(self.h, PULSE, 25, None);
             }
@@ -505,35 +497,19 @@ impl App {
                 || !self.pressed.contains(&self.c.codes[k])
             {
                 self.field.qq.held = None;
+            } else if k == 7 && start.elapsed().as_millis() >= 800 && player(h as HWND) {
+                self.field.qq.held = None;
+                self.field.qq.pipe = None;
+                self.field.qq.side = false;
+                self.field.qq.closing = true;
+                close_player(h as HWND);
             } else if k < 4 && Instant::now() >= next && self.field.qq.pipe.is_some() {
-                self.field.qq.key(&self.path, h, k);
+                self.field.qq.key(&self.path, h, k + 10);
                 self.field.qq.held = Some((
                     h,
                     k,
                     start,
-                    Instant::now()
-                        + std::time::Duration::from_millis(if start.elapsed().as_millis() > 720 {
-                            60
-                        } else {
-                            90
-                        }),
-                ));
-            } else if k < 4 && Instant::now() >= next {
-                navigate(
-                    h as HWND,
-                    k,
-                    if start.elapsed().as_millis() > 800 {
-                        30
-                    } else {
-                        14
-                    },
-                    self.field.qq.side,
-                );
-                self.field.qq.held = Some((
-                    h,
-                    k,
-                    start,
-                    Instant::now() + std::time::Duration::from_millis(32),
+                    Instant::now() + std::time::Duration::from_millis(45),
                 ));
             }
         }
@@ -608,4 +584,20 @@ fn cross_needs_neighbour() {
             Some((x, y))
         );
     }
+}
+
+#[test]
+fn cross_between_pixels() {
+    let b = |x: i32, y: i32| {
+        ((x - 86).abs() - (y - 28).abs()).abs() <= 1
+            && (x - 86).abs() < 8
+            && (x - 86).abs() + (y - 28).abs() > 0
+            || ((x - 28).abs() == 8 && (y - 28).abs() <= 8)
+    };
+    assert!(find_cross(120, 60, 120, b).is_some());
+    let live = |i: i32, j: i32| {
+        ((i - 86).abs() == (j - 28).abs() && (i - 86).abs() < 8)
+            || ((i - 41).abs() == 7 && (j - 28).abs() <= 7)
+    };
+    assert_eq!(find_cross(120, 60, 120, live), Some((86, 28)));
 }
