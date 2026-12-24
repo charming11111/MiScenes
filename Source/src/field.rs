@@ -10,6 +10,7 @@ enum Kind {
     Draft,
     Terminal,
     Tencent,
+    OpenPrompt,
 }
 fn terminal(exe: &str) -> bool {
     matches!(
@@ -183,7 +184,11 @@ unsafe fn inspect(
     {
         return None;
     }
-    let result = purpose(&p.exe, &role, &id, &name);
+    let result = if p.exe == "opencode-desktop.exe" && id == "prompt" && kind == UIA_EditControlTypeId {
+        Kind::OpenPrompt
+    } else {
+        purpose(&p.exe, &role, &id, &name)
+    };
     if p.same
         && !p.remember
         && matches!(result, Kind::Search | Kind::Chat)
@@ -239,6 +244,8 @@ fn probe(h: usize, exe: &str, remember: bool, same: bool) -> Option<Kind> {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) qq: super::tencent::Nav,
+    open_pipe: Option<std::process::ChildStdin>,
+    open_repeat: Option<(usize, usize, Instant, Instant)>,
     target: usize,
     kind: Option<Kind>,
     active: bool,
@@ -403,7 +410,7 @@ impl App {
         }
         let same = self.qq_editing(h)
             || self.field.active && self.field.target == h && probe(h, exe, false, true).is_some();
-        let kind = if exe == "qqlive.exe"
+        let kind = if self.open_code(h) { Some(Kind::Text) } else if exe == "qqlive.exe"
             && super::tencent::home(h as HWND)
             && self.c.scenes[self.c.selected].apps.iter().any(|a| a == exe)
             && self.c.scenes[self.c.selected].keys[5] == [0; 3]
@@ -433,9 +440,76 @@ impl App {
         SetTimer(self.h, PULSE, 25, None);
         true
     }
+    pub(super) fn open_code(&self, h: usize) -> bool {
+        self.ctx.exe == "opencode-desktop.exe" && self.ctx.window == h
+            && self.direct && self.c.auto && !self.c.uniform && self.c.universal.enabled
+            && !self.c.universal.restricted(&self.ctx.exe)
+            && !self.c.scenes[self.c.selected].apps.iter().any(|a| a == &self.ctx.exe)
+    }
+    pub(super) unsafe fn open_edge(&mut self, k: usize, down: bool, h: usize) -> bool {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        if !down && self.field.open_repeat.is_some_and(|v| v.1==k) {
+            self.field.open_repeat=None;
+            return true;
+        }
+        if !self.open_code(h) || !matches!(k,0..=4|7|8) || self.c.global[k]!=[0;3]
+            || self.guard.is_some() || self.pointer.active || self.test || self.learn.is_some()
+            || GetForegroundWindow() as usize!=h {return false;}
+        if k==8 {
+            if down && modifiers_up() && !self.field.running {
+                self.field_on_switch();
+                send_keys(&[18,36],h as HWND);
+            }
+            return true;
+        }
+        // A keyboard-focused prompt may have been clicked or focused by the
+        // dictation helper after the initial field probe. Bind to it on key-down.
+        if matches!(k,2|3|7) {
+            if down && modifiers_up() && probe(h,&self.ctx.exe,true,false)==Some(Kind::OpenPrompt) {
+                self.g[k]=Default::default();
+                if send_keys(&[edit_vk(k)],h as HWND) {
+                    let now=Instant::now();
+                    self.field.open_repeat=Some((h,k,now,now+std::time::Duration::from_millis(315)));
+                    SetTimer(self.h,PULSE,20,None);
+                }
+                return true;
+            }
+            if k==7 {
+                self.g[k]=Default::default();
+                return true;
+            }
+        }
+        if let Some(p)=self.field.open_pipe.as_mut(){
+            if writeln!(p,"{}",if down{k}else{k+10}).is_ok(){return true;}
+            self.field.open_pipe=None;
+        }
+        if down && modifiers_up(){
+            if let Ok(mut child)=std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
+                .args(["--open-nav",&h.to_string()]).creation_flags(0x08000000)
+                .stdin(std::process::Stdio::piped()).spawn(){
+                self.field.open_pipe=child.stdin.take();
+                if let Some(p)=self.field.open_pipe.as_mut(){let _=writeln!(p,"{k}");}
+            }
+        }
+        true
+    }
     pub(super) unsafe fn field_tick(&mut self) {
         let h = GetForegroundWindow() as usize;
         self.tencent_tick(h);
+        if let Some((origin,k,start,next))=self.field.open_repeat {
+            if h!=origin || !self.open_code(h) || !self.pressed.contains(&self.c.codes[k])
+                || self.paused || self.test || self.guard.is_some() || self.pointer.active
+                || self.desk.is_some() || self.learn.is_some() || !modifiers_up()
+                || start.elapsed().as_secs()>=10 {
+                self.field.open_repeat=None;
+            } else if Instant::now()>=next {
+                self.field.open_repeat=if probe(h,&self.ctx.exe,false,true)==Some(Kind::OpenPrompt)
+                    && modifiers_up() && send_keys(&[edit_vk(k)],h as HWND) {
+                    Some((h,k,start,Instant::now()+std::time::Duration::from_millis(55)))
+                } else {None};
+            }
+        }
         if let Some((target, edit, k, start, next)) = self.field.note_repeat {
             if target != h
                 || !self.pressed.contains(&self.c.codes[k])
@@ -551,7 +625,7 @@ impl App {
                 }
                 return;
             }
-            if self.field.kind != Some(Kind::Tencent)
+            if !self.open_code(h) && self.field.kind != Some(Kind::Tencent)
                 && probe(h, &self.ctx.exe, false, true).is_none()
             {
                 return;
@@ -567,6 +641,8 @@ impl App {
         self.field.draft_launch = None;
     }
     pub(super) fn field_on_switch(&mut self) {
+        self.field.open_pipe = None;
+        self.field.open_repeat = None;
         self.field.qq = Default::default();
         self.field.note_repeat = None;
         self.field.selecting = None;
@@ -585,7 +661,7 @@ impl App {
         matches!(self.field.kind, Some(Kind::Chat | Kind::Search))
     }
     pub(super) fn field_busy(&self) -> bool {
-        self.field.qq.busy()
+        self.field.qq.busy() || self.field.open_repeat.is_some()
             || self.field.note_repeat.is_some()
             || self.field.draft_launch.is_some()
             || self.field.pending

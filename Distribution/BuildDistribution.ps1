@@ -17,7 +17,7 @@ try{
  [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$f.FullName,$name)|Out-Null
  }}finally{$zip.Dispose()}
  $opts='/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001','/r:System.IO.Compression.dll','/win32icon:..\App\MiScenes-Fluent.ico'
- $exe="..\MiScenes-Single-0.12-beta.1-x64.exe"
+ $exe="..\MiScenes-Single-0.12-beta.2-x64.exe"
  & $csc @opts "/resource:$temp,files" "/out:$exe" Single.cs
  if($LASTEXITCODE){throw 'single'}
  $test=Start-Process $exe -ArgumentList '--verify' -PassThru -WindowStyle Hidden -Wait

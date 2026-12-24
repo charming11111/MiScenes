@@ -1080,6 +1080,12 @@ impl App {
     }
     unsafe fn sync(&mut self) {
         let fg=GetForegroundWindow() as usize;
+        // Preserve only the stock OK gesture during an internal QQLive focus change.
+        let keep_ok = self.ctx.exe=="qqlive.exe" && self.started_for==self.ctx.window
+            && self.g[4].busy() && self.c.global[4]==[0;3]
+            && self.c.scenes[self.c.selected].keys[4]==[1,22,0]
+            && tencent::same_player(self.ctx.window,fg);
+        let previous_ok=self.g[4];
         if self.ctx.window!=0 && fg!=self.ctx.window {
             let navigation=self.field.qq.transition(self.ctx.window,fg);
             self.field_on_switch();
@@ -1165,10 +1171,13 @@ impl App {
         let reset = self.ctx.window != ctx.window || self.ctx.exe != ctx.exe
             || self.ctx.site != ctx.site || target != Some(self.c.selected)
             || self.blocked != target.is_none();
+        let restore_ok=keep_ok && ctx.window==fg && ctx.exe=="qqlive.exe"
+            && target==Some(self.c.selected) && !self.blocked;
         self.ctx = ctx;
         self.blocked = target.is_none();
         if reset {
             self.g = Default::default();
+            if restore_ok { self.g[4]=previous_ok; self.started_for=fg; }
             self.chat_scroll=None;
             self.erase_pipe.take();
             self.stream_pending=None;
@@ -1859,6 +1868,7 @@ impl App {
         if self.guard.is_some() && GetForegroundWindow() != self.h {
             return;
         }
+        if self.open_edge(idx,down,current){return;}
         if self.tencent_edge(idx,down,current){return;}
         if self.field_edge(idx,down,current){return;}
         if self.direct && self.c.auto && self.c.universal.enabled && self.guard.is_none()
@@ -2001,6 +2011,7 @@ impl App {
                             .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })
                             .arg(target.to_string())
                             .env("MI_LAUNCH_MS",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string())
+                            .env("MI_OPEN_PROMPT",if field&&self.open_code(target as usize){"1"}else{"0"})
                             .env("MI_QQ_SEARCH",if field&&self.tencent_voice(){"1"}else{"0"})
                             .env("MI_FIELD_SUBMIT",if search||field&&self.field_submit(){"1"}else{"0"})
                             .arg(if field {if self.prefs.computer_mic {"--field-pc"}else{"--field"}}else if search{if self.prefs.computer_mic{"--field-pc"}else{"--search-voice"}}else{"--stream"})
@@ -2038,6 +2049,9 @@ impl App {
             } else {
                 return;
             }
+        }
+        if self.g[4].busy() && self.ctx.exe=="qqlive.exe" && GetForegroundWindow() as usize != self.started_for {
+            self.sync();
         }
         if GetForegroundWindow() as usize != self.started_for {
             self.g = Default::default();

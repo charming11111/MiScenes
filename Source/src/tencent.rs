@@ -54,6 +54,10 @@ impl Nav {
     // Keep the home selection separate from the player's episode navigator.
     pub(super) unsafe fn transition(&mut self, from: usize, to: usize) -> Self {
         let mut next = Self::default();
+        // Menu can activate the player after its video surface received the key.
+        if self.side && playback_root(from as HWND) as usize == to && player(to as HWND) {
+            return std::mem::take(self);
+        }
         if self.pipe.is_none() && self.bookmark.is_none() {
             return next;
         }
@@ -148,6 +152,11 @@ unsafe fn playback_root(h: HWND) -> HWND {
     } else {
         h
     }
+}
+pub(super) unsafe fn same_player(a: usize, b: usize) -> bool {
+    if a == 0 || b == 0 || a == b { return false; }
+    let root = playback_root(a as HWND);
+    root == playback_root(b as HWND) && player(root)
 }
 unsafe fn activate_playback(h: HWND) -> HWND {
     let root = playback_root(h);
@@ -538,24 +547,25 @@ impl App {
             }
             return true;
         }
-        if !main && (nav.side || k == 8) && covers_monitor(w) {
+        if !main && nav.side && k != 8 && covers_monitor(w) {
             nav.side = false;
             nav.pipe = None;
             nav.held = None;
-            if k == 8 {
-                return true;
-            }
         }
         if !main && k == 5 {
             return true;
         }
         if !main && k == 8 {
             if down {
-                nav.side = !nav.side;
+                nav.side = covers_monitor(w) || !nav.side;
                 nav.held = None;
                 nav.pipe = None;
                 if nav.side {
-                    activate_playback(h as HWND);
+                    if covers_monitor(w) {
+                        fullscreen(h as HWND);
+                    } else {
+                        activate_playback(h as HWND);
+                    }
                     nav.key(&self.path, w as usize, 8);
                 }
                 if !self.prefs.hide_osd {

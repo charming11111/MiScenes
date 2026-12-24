@@ -211,6 +211,7 @@ partial class MiVoice {
     }
     static int FieldVoice(IntPtr h,bool pc){
         bool qq=Environment.GetEnvironmentVariable("MI_QQ_SEARCH")=="1";
+        if(Environment.GetEnvironmentVariable("MI_OPEN_PROMPT")=="1"&&!OpenNav.FocusPrompt(h))return 16;
         if(qq&&!QQBar(h)){SearchReport("qq search unavailable");return 16;}
         if(qq)SearchReport("qq search focused");
         var edit=A.FocusedElement;

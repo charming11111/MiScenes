@@ -691,7 +691,25 @@ partial class MiVoice {
             if(A.FromHandle(h).Current.ClassName!="EVO_WidgetWin_0")return 16;
             using(var f=new TencentNav(h)){
                 f.player=GetWindow(h,4)==IntPtr.Zero;
-                try{if(!f.Scan()){if(test)Console.WriteLine("empty "+f.bounds+" "+f.scale+" "+f.player);return 16;}}catch(Exception e){if(test)Console.WriteLine(e);throw;}
+                try{
+                    if(f.player&&!test){
+                        // Wait for the renderer to hand off focus and the sidebar to reflow.
+                        var wait=Stopwatch.StartNew();
+                        int stable=0;
+                        Rectangle previous=Rectangle.Empty;
+                        while(wait.ElapsedMilliseconds<1900){
+                            var fg=GetForegroundWindow();
+                            if(fg!=h&&GetWindow(fg,4)!=h)return 16;
+                            var rect=f.Window();
+                            var monitor=Screen.FromHandle(h).Bounds;
+                            if(fg==h&&rect==previous&&!(rect.Width>=monitor.Width-2&&rect.Height>=monitor.Height-2)){
+                                if(++stable>=2&&f.Scan())break;
+                            }else stable=0;
+                            previous=rect;
+                            System.Threading.Thread.Sleep(65);
+                        }
+                        if(f.rows.Count==0||GetForegroundWindow()!=h)return 16;
+                    }else if(!f.Scan()){if(test)Console.WriteLine("empty "+f.bounds+" "+f.scale+" "+f.player);return 16;}}catch(Exception e){if(test)Console.WriteLine(e);throw;}
                 if(test){
                     Console.WriteLine("history="+f.clockButton+" rail="+f.side.Count+" current="+f.index+" more="+f.more.Count);
                     foreach(var b in f.more)Console.WriteLine(b);

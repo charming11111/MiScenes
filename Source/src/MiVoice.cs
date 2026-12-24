@@ -744,6 +744,10 @@ partial class MiVoice {
     static ManualResetEvent released=new ManualResetEvent(false);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     static int Main(string[] args){
+        if(args.Length==2&&args[0]=="--open-nav"){
+            SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try{return OpenNav.Run(new IntPtr(long.Parse(args[1])));}catch{return 16;}
+        }
         if(args.Length==2&&(args[0]=="--qq-nav"||args[0]=="--qq-layout")){
             SetThreadDpiAwarenessContext(new IntPtr(-4));
             try{return TencentNav.Run(new IntPtr(long.Parse(args[1])),args[0]=="--qq-layout");}catch{return 16;}
