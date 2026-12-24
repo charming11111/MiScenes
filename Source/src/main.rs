@@ -1284,6 +1284,8 @@ impl App {
             && [16,17,18,91,92].iter().any(|&key|GetAsyncKeyState(key)<0) { self.g[idx]=Default::default();return; }
         if a==desktop::OPEN {self.launch_desk(fg);return}
         if a==flows::HOME && self.prefs.home_task {
+            if self.ctx.exe=="qqlive.exe" && self.ctx.window==fg as usize
+                && tencent::task_view_from_player(fg) {return}
             if !send(a){self.operation_notice("无法打开任务视图");}
             return
         }

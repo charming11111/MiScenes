@@ -165,6 +165,42 @@ unsafe fn activate_playback(h: HWND) -> HWND {
     }
     root
 }
+// A topmost fullscreen renderer can obscure Task View even after focus leaves.
+pub(super) unsafe fn task_view_from_player(surface: HWND) -> bool {
+    let root = playback_root(surface);
+    if !player(root) || !covers_monitor(root) { return false; }
+    if GetForegroundWindow() != surface { return true; }
+    activate_playback(surface);
+    let (parent,child)=(root as usize,surface as usize);
+    std::thread::spawn(move || unsafe {
+        let root=parent as HWND;
+        let mut escaped=false;
+        let mut stable=0;
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let fg=GetForegroundWindow();
+            if fg!=root {
+                if fg as usize==child && !escaped {continue;}
+                return;
+            }
+            if IsWindowVisible(root)==0 || IsIconic(root)!=0 {return;}
+            if covers_monitor(root) {
+                stable=0;
+                if !escaped {
+                    if !send_keys(&[27],root) {return;}
+                    escaped=true;
+                }
+            } else if GetWindowLongW(root,GWL_EXSTYLE) & WS_EX_TOPMOST as i32 == 0 {
+                stable+=1;
+                if stable>=4 {
+                    if player(root) && GetForegroundWindow()==root {send(flows::HOME);}
+                    return;
+                }
+            } else {stable=0;}
+        }
+    });
+    true
+}
 pub(super) unsafe fn fullscreen(h: HWND) -> bool {
     let root = activate_playback(h);
     if !player(root) {
