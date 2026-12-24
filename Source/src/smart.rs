@@ -241,25 +241,35 @@ pub unsafe fn foreground(h: HWND) -> Option<Context> {
     if pid == std::process::id() {
         return None;
     }
-    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
     let mut ctx = Context {
         window: fg as usize,
         ..Default::default()
     };
-    if process.is_null() {
-        return Some(ctx);
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(usize,u32,std::time::Instant,String)>> = const { std::cell::RefCell::new(None) };
     }
-    let mut path = [0; 1024];
-    let mut len = 1024;
-    let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
-    CloseHandle(process);
-    if ok == 0 {
-        return Some(ctx);
-    }
-    let exe = String::from_utf16_lossy(&path[..len as usize])
-        .rsplit('\\')
-        .next()?
-        .to_lowercase();
+    let cached = LAST.with(|v| v.borrow().as_ref().filter(|(hwnd,id,t,_)|
+        (*hwnd,*id)==(fg as usize,pid) && t.elapsed().as_millis()<200
+    ).map(|v|v.3.clone()));
+    let exe = if let Some(name)=cached { name } else {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Some(ctx);
+        }
+        let mut path = [0; 1024];
+        let mut len = 1024;
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if ok == 0 {
+            return Some(ctx);
+        }
+        let exe = String::from_utf16_lossy(&path[..len as usize])
+            .rsplit('\\')
+            .next()?
+            .to_lowercase();
+        LAST.with(|v| *v.borrow_mut()=Some((fg as usize,pid,std::time::Instant::now(),exe.clone())));
+        exe
+    };
     let caption = if matches!(role(&exe, "", true), Some(2 | 6)) {
         window_title(fg)
     } else { String::new() };
@@ -862,7 +872,7 @@ impl Config {
             // Shift+F10 opens the focused control's context menu.
             if k!=0 {replace(8,[8,0,0],[0x1479,0,0]);}
             match k {
-                0 => replace(5,[8,19,18],[23,19,18]),
+                0 => replace(5,[8,19,18],[0,19,18]),
                 1|4 => {replace(5,[1,19,18],[23,19,18]);replace(4,[1,25,10],[1,25,0]);}
                 2 => replace(4,[12,11,23],[22,0,23]),
                 3 => replace(5,[15,19,18],[0x114f,19,18]),
@@ -882,7 +892,7 @@ fn migrate_scene_duplicates(){
     c.scenes[1].keys[5]=[1,16,18];
     let original=c.scenes[1].keys[5];
     c.distinct_defaults();
-    assert_eq!(c.scenes[0].keys[5],[23,19,18]);
+    assert_eq!(c.scenes[0].keys[5],[0,19,18]);
     assert_eq!(c.scenes[1].keys[5],original);
     c.scenes[0].keys[5]=[8,19,18];
     c.distinct_defaults();

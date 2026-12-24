@@ -1,10 +1,10 @@
 ﻿[Setup]
 AppId=MiScenes.Xiaomi.2717.32B8
 AppName=MiScenes
-AppVersion=0.12 Beta 2
-AppVerName=MiScenes 0.12 Beta 2
+AppVersion=0.13 Beta 1
+AppVerName=MiScenes 0.13 Beta 1
 UninstallDisplayName=MiScenes
-VersionInfoVersion=0.12.0.2
+VersionInfoVersion=0.13.0.1
 DefaultDirName={localappdata}\Programs\MiScenes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -13,7 +13,7 @@ ArchitecturesAllowed=x64
 MinVersion=10.0.17763
 WizardStyle=modern
 OutputDir=..
-OutputBaseFilename=MiScenes-Setup-0.12-beta.2-x64
+OutputBaseFilename=MiScenes-Setup-0.13-beta.1-x64
 SetupIconFile=..\App\MiScenes-Fluent.ico
 UninstallDisplayIcon={app}\App\MiScenes.exe
 Compression=lzma2
@@ -34,7 +34,7 @@ Source: "..\Guide.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "MiScenesLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{userprograms}\MiScenes\MiScenes"; Filename: "{app}\MiScenesLauncher.exe"
-Name: "{userprograms}\MiScenes\Bind Remote"; Filename: "{app}\MiScenesLauncher.exe"; Parameters: "--bind"
+Name: "{userprograms}\MiScenes\Setup and Repair"; Filename: "{app}\MiScenesLauncher.exe"; Parameters: "--bind"
 Name: "{userprograms}\MiScenes\User Guide"; Filename: "{sys}\notepad.exe"; Parameters: """{app}\Guide.md"""
 Name: "{userdesktop}\MiScenes"; Filename: "{app}\MiScenesLauncher.exe"; Tasks: desktop
 [Run]

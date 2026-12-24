@@ -16,7 +16,7 @@ partial class MiVoice {
         readonly List<List<Rectangle>> rows=new List<List<Rectangle>>();
         int index, row=-1, col;
         int width,height,scale;
-        byte[] data;
+        byte[] data,scratch;
         int at(int x,int y){return (y*width+x)*4;}
         int diff(int x,int y,int dx,int dy){
             int i=at(x,y),j=at(x+dx,y+dy);
@@ -677,9 +677,14 @@ partial class MiVoice {
                     var dc=g.GetHdc();try{if(!PrintWindow(target,dc,2))return false;}finally{g.ReleaseHdc(dc);}
                 }
                 var bits=b.LockBits(new Rectangle(0,0,width,height),System.Drawing.Imaging.ImageLockMode.ReadOnly,b.PixelFormat);
-                try{data=new byte[bits.Stride*height];Marshal.Copy(bits.Scan0,data,0,data.Length);}finally{b.UnlockBits(bits);}
+                try{int size=checked(bits.Stride*height);
+                    data=scratch!=null&&scratch.Length==size?scratch:new byte[size];
+                    scratch=null;Marshal.Copy(bits.Scan0,data,0,data.Length);}finally{b.UnlockBits(bits);}
             }
-            try{channelPage=false;playlist=false;SampleRows();categories.Clear();more.Clear();if(player)PlayerRows();else if(grid)GridRows();else{clockButton=FindHistory();Rail();Results();Cards();if(!searchLayout){FeedRows();Categories();Playlist();}CompleteRows();if(rows.Count==0&&side.Count>0)ChannelIcons();}SampleCovers();}finally{data=null;}
+            try{channelPage=false;playlist=false;SampleRows();categories.Clear();more.Clear();if(player)PlayerRows();else if(grid)GridRows();else{clockButton=FindHistory();Rail();Results();Cards();if(!searchLayout){FeedRows();Categories();Playlist();}CompleteRows();if(rows.Count==0&&side.Count>0)ChannelIcons();}SampleCovers();}finally{
+                if(data.Length<=24*1024*1024){Array.Clear(data,0,data.Length);scratch=data;}
+                data=null;
+            }
             return side.Count>0||rows.Count>0;
         }
         protected override bool ShowWithoutActivation{get{return true;}}
@@ -946,6 +951,7 @@ partial class MiVoice {
             using(var timer=new Timer{Interval=150}){
                 timer.Tick+=(s,e)=>{
                     try{
+                        if(idle.ElapsedMilliseconds>1800)scratch=null;
                         if(watching){
                             if(GetForegroundWindow()!=target){away=true;return;}
                             if(away){away=false;if(!Resume())Close();return;}

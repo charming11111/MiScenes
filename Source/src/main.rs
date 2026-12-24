@@ -1019,7 +1019,7 @@ impl App {
             (82, "软件设置"),
             (
                 307,
-                if self.prefs.computer_mic {
+                if self.prefs.disable_voice {"语音已停用"} else if self.prefs.computer_mic {
                     "Codex 话筒 · 电脑默认"
                 } else {
                     "Codex 话筒 · 遥控器内置"
@@ -1870,6 +1870,10 @@ impl App {
         if self.guard.is_some() && GetForegroundWindow() != self.h {
             return;
         }
+        if self.prefs.disable_voice && idx==5 && self.c.global[5]==[0;3] {
+            if down {self.operation_notice("语音已停用 · 设置 → 入门 → 配置向导");}
+            return;
+        }
         if self.open_edge(idx,down,current){return;}
         if self.tencent_edge(idx,down,current){return;}
         if self.field_edge(idx,down,current){return;}
@@ -2264,12 +2268,6 @@ fn power_threshold(){
 }
 fn main() {
     use std::os::windows::process::CommandExt;
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe.with_file_name("MiVoice.exe"))
-            .arg("--recover")
-            .creation_flags(0x08000000)
-            .spawn();
-    }
     unsafe {
         use windows_sys::Win32::UI::HiDpi::*;
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
@@ -2285,6 +2283,12 @@ fn main() {
                 SetForegroundWindow(old);
             }
             return;
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe.with_file_name("MiVoice.exe"))
+                .arg("--recover")
+                .creation_flags(0x08000000)
+                .spawn();
         }
         let path = std::env::current_exe()
             .unwrap()
@@ -2653,12 +2657,12 @@ fn main() {
                 "普通模式保留系统原键 · 点防误触使用前台媒体小窗"
             },
         );
-        if first_start {
+        if first_start || std::env::args().any(|a|a=="--welcome") {
             app.preference(70);
             app.preference(325);
-            let _=app.prefs.save(&app.path.with_file_name("settings.json"));
+            if first_start {let _=app.prefs.save(&app.path.with_file_name("settings.json"));}
         }
-        if !app.prefs.tray {
+        if !app.prefs.tray || std::env::args().any(|a|a=="--welcome") {
             ShowWindow(h, SW_SHOW);
         }
         if std::env::args().any(|a| a == "--safe") {

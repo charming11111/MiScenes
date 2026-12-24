@@ -486,6 +486,7 @@ impl Canvas {
                 self.txt(307,y+36,426,body,13,SOFT,false);
                 self.btn(v,id,[741,y+16,124,40],action,TINT,BLUE);
             }
+            self.btn(v,329,[244,507,245,42],"配置向导与环境修复",TINT,BLUE);
             self.btn(v,70,[679,507,200,42],"完成 · 返回遥控器",BLUE,WHITE);
             return;
         }
@@ -709,7 +710,7 @@ impl Canvas {
             318,
             307,
             "遥控器麦克风",
-            if v.prefs.computer_mic {
+            if v.prefs.disable_voice {"语音已停用 · 点击启用"} else if v.prefs.computer_mic {
                 "已关闭 · 使用电脑默认输入"
             } else {
                 "按应用设置接通方式"

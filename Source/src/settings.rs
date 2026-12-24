@@ -19,6 +19,7 @@ pub struct Prefs {
     pub drag: bool,
     pub disable_lock: bool,
     pub no_field_voice: bool,
+    pub disable_voice: bool,
     pub computer_mic: bool,
     pub silent_mic: bool,
     pub home_codex:bool,
@@ -173,6 +174,18 @@ impl App {
             self.about_action(id);
             return;
         }
+        if id==329 {
+            if self.field.running || self.author_busy || self.stream_pending.is_some() {
+                alert(self.h,"请先结束语音输入。");return;
+            }
+            if MessageBoxW(self.h,w("将暂时退出 MiScenes 以检查设备。完成或取消后重新启动。继续吗？").as_ptr(),w("配置向导与环境修复").as_ptr(),MB_YESNO|MB_ICONQUESTION)!=IDYES{return;}
+            let Some(root)=self.path.parent().and_then(|p|p.parent()) else{return;};
+            if std::process::Command::new(root.join("BindRemote.exe")).arg("--manage")
+                .arg(std::process::id().to_string()).spawn().is_ok() {
+                self.cmd(63,0);
+            } else {alert(self.h,"向导缺失，请重新运行完整安装包。");}
+            return;
+        }
         if id==327 {self.open_universal();return;}
         if id==326 {self.find_mappings();return;}
         if id==325 {self.page_settings=4;view::update(self);return;}
@@ -205,7 +218,7 @@ impl App {
             328=>next.no_field_voice=!next.no_field_voice,
             321=>next.voice_codex=!next.voice_codex,
             311 => next.disable_updates = !next.disable_updates,
-            307 => next.computer_mic = !next.computer_mic,
+            307 => { if next.disable_voice {next.no_field_voice=false;} next.disable_voice=false;next.computer_mic = !next.computer_mic; },
             309 => next.silent_mic = !next.silent_mic,
             306 => next.disable_lock = !next.disable_lock,
             305 => next.drag = !next.drag,

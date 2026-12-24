@@ -704,6 +704,9 @@ partial class MiVoice {
         void SetChannel();void SetChannelScalar();void GetChannel();void GetChannelScalar();
         void SetMute(int mute,IntPtr context);void GetMute(out int mute);
     }
+    static bool KeepSound(){
+        return System.IO.File.Exists(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"keep-sound.flag"));
+    }
     sealed class QuietPlayback:IDisposable{
         Volume endpoint;
         bool restore,tracked;
@@ -722,7 +725,7 @@ partial class MiVoice {
         // listening, but before bridge disposal plays the end cue.
         public void BeginVoice(AudioBridge bridge,bool guard,bool mute=true){
             if(bridge!=null)bridge.StartCue();
-            if(mute)Start(guard);
+            if(mute&&!KeepSound())Start(guard);
         }
         public void Start(bool guard=false){
             try{
@@ -744,6 +747,22 @@ partial class MiVoice {
     static ManualResetEvent released=new ManualResetEvent(false);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     static int Main(string[] args){
+        if(args.Length==1&&args[0]=="--environment"){
+            int code=0;
+            try{using(var d=new MiSbc()){} }catch{code=4;}
+            try{return code+AudioBridge.CableStatus();}catch{return code+3;}
+        }
+        if(args.Length==1&&args[0]=="--codec-check"){
+            try{using(var d=new MiSbc())return 0;}catch{return 1;}
+        }
+        if(args.Length==1&&args[0]=="--repair-cable"){
+            try{
+                if(AudioBridge.CableStatus()==0)return 0;
+                var pairs=Array.FindAll(AudioBridge.Pairs,AudioBridge.Available);
+                if(pairs.Length!=1)return 2;
+                AudioBridge.SavePair(pairs[0]);return AudioBridge.CableStatus();
+            }catch{return 3;}
+        }
         if(args.Length==2&&args[0]=="--open-nav"){
             SetThreadDpiAwarenessContext(new IntPtr(-4));
             try{return OpenNav.Run(new IntPtr(long.Parse(args[1])));}catch{return 16;}
@@ -756,7 +775,7 @@ partial class MiVoice {
         if(args.Length==2&&(args[1]=="--remote"||args[1]=="--hold"||args[1]=="--field"||
             args[1]=="--field-pc"||args[1]=="--search-voice")){
             long target;
-            if(long.TryParse(args[0],out target)&&GetForegroundWindow()==new IntPtr(target)){
+            if(long.TryParse(args[0],out target)&&GetForegroundWindow()==new IntPtr(target)&&!KeepSound()){
                 try{
                     using(var self=Process.GetCurrentProcess())
                     using(var worker=Process.Start(new ProcessStartInfo(self.MainModule.FileName,"--early-quiet "+self.Id){

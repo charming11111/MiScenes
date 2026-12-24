@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-class BindRemote {
+partial class BindRemote {
     public class Node { public string instanceId {get;set;} public bool bound {get;set;} public bool present {get;set;} }
     public class Listing { public Node[] devices {get;set;} }
     static string root=AppDomain.CurrentDomain.BaseDirectory;
@@ -54,6 +54,7 @@ class BindRemote {
     }
     static void Say(string s){if(!check)MessageBox.Show(s,"MiScenes · 设备绑定");}
     [STAThread] static int Main(string[] args){
+        if(args.Length>0 && (args[0]=="--setup"||args[0]=="--manage"||args[0]=="--selftest"||args[0]=="--inspect"))return WizardMain(args);
         check=args.Length==1 && args[0]=="--check";
         try{
             string path=Path.Combine(root,"App","remote.json");
@@ -79,7 +80,7 @@ class BindRemote {
             string tmp=path+"."+Guid.NewGuid()+".tmp";
             File.WriteAllText(tmp,json.Serialize(new {InstanceId=d.instanceId}),new UTF8Encoding(false));
             if(File.Exists(path))File.Replace(tmp,path,path+"."+DateTime.UtcNow.Ticks+".bak");else File.Move(tmp,path);
-            Say("绑定成功。请运行 App 文件夹里的 MiScenes.exe。");
+            Say("绑定成功。可继续完成 MiScenes 配置。");
             return 0;
         }catch(Exception e){Say(e.Message);return 1;}
     }

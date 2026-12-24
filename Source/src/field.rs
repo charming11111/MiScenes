@@ -94,6 +94,24 @@ fn purpose(exe: &str, role: &str, id: &str, name: &str) -> Kind {
     }
     Kind::Text
 }
+fn browser_app(exe:&str)->bool {
+    smart::role(exe,"",false)==Some(2) || exe=="browser.exe"
+}
+fn address_bar(class:&str,id:&str,name:&str)->bool {
+    ["omnibox","addressbar","urlbar","addresseditbox"].iter()
+        .any(|s| class.contains(s)||id.contains(s))
+        || ["地址和搜索","地址栏","地址与搜索","address and search","search or enter address","search or enter web address","address bar"].iter()
+            .any(|s|name.contains(s))
+}
+#[test]
+fn browser_omnibox_rules(){
+    assert!(browser_app("chrome.exe") && browser_app("msedge.exe") && browser_app("firefox.exe"));
+    assert!(!browser_app("notepad.exe"));
+    assert!(address_bar("omniboxviewviews","",""));
+    assert!(address_bar("","urlbar-input",""));
+    assert!(address_bar("","","地址和搜索栏"));
+    assert!(!address_bar("","find","查找"));
+}
 struct Probe {
     h: usize,
     exe: String,
@@ -134,7 +152,7 @@ unsafe fn inspect(
     {
         return None;
     }
-    if ["omnibox", "addressbar", "urlbar", "password"]
+    if ["password"]
         .iter()
         .any(|s| class.contains(s) || id.contains(s))
     {
@@ -145,11 +163,7 @@ unsafe fn inspect(
             return None;
         }
     }
-    let browser = smart::role(&p.exe, "", false) == Some(2)
-        || matches!(
-            p.exe.as_str(),
-            "browser.exe" | "firefox.exe" | "brave.exe" | "opera.exe"
-        );
+    let browser = browser_app(&p.exe);
     let walker = ui.RawViewWalker().ok()?;
     let mut parent = e.clone();
     let mut doc = false;
@@ -164,7 +178,7 @@ unsafe fn inspect(
             doc = true;
         }
     }
-    if !owner || browser && !doc || GetForegroundWindow() as usize != p.h {
+    if !owner || GetForegroundWindow() as usize != p.h {
         return None;
     }
     let name = e
@@ -176,15 +190,17 @@ unsafe fn inspect(
         "密码",
         "口令",
         "password",
-        "地址和搜索栏",
-        "address and search",
+
     ]
     .iter()
     .any(|s| name.contains(s))
     {
         return None;
     }
-    let result = if p.exe == "opencode-desktop.exe" && id == "prompt" && kind == UIA_EditControlTypeId {
+    let result = if browser && !doc {
+        if !address_bar(&class,&id,&name) {return None;}
+        Kind::Search
+    } else if p.exe == "opencode-desktop.exe" && id == "prompt" && kind == UIA_EditControlTypeId {
         Kind::OpenPrompt
     } else {
         purpose(&p.exe, &role, &id, &name)
@@ -245,6 +261,7 @@ fn probe(h: usize, exe: &str, remember: bool, same: bool) -> Option<Kind> {
 pub(super) struct State {
     pub(super) qq: super::tencent::Nav,
     open_pipe: Option<std::process::ChildStdin>,
+    browser_ok: bool,
     open_repeat: Option<(usize, usize, Instant, Instant)>,
     target: usize,
     kind: Option<Kind>,
@@ -261,6 +278,7 @@ pub(super) struct State {
 }
 impl App {
     pub(super) unsafe fn field_edge(&mut self, k: usize, down: bool, h: usize) -> bool {
+        if !down && k==4 && std::mem::take(&mut self.field.browser_ok) {return true;}
         if !down && self.field.note_press == Some(k) {
             self.field.note_press = None;
             self.field.note_repeat = None;
@@ -335,7 +353,7 @@ impl App {
             || self.guard.is_some()
             || h == self.h as usize
             || self.ctx.window != h
-            || !matches!(k, 0..=3 | 5 | 7)
+            || !matches!(k, 0..=5 | 7)
         {
             return false;
         }
@@ -347,6 +365,19 @@ impl App {
             || self.c.scenes[self.c.selected].policy[k] != [0; 3]
         {
             return false;
+        }
+        if k == 4 {
+            if !browser_app(exe) || self.field.target != h || !self.field.active {
+                return false;
+            }
+            self.field.browser_ok=down;
+            if down && !self.field.running && !self.field.pending && !self.author_busy
+                && modifiers_up() && probe(h,exe,false,true).is_some() && modifiers_up()
+                && send_keys(&[13],h as HWND) {
+                self.field.active=false;
+                self.field.ready=false;
+            }
+            return true;
         }
         if k == 5 && !down {
             if self.field.tap.take().is_none() {
@@ -462,6 +493,20 @@ impl App {
                 send_keys(&[18,36],h as HWND);
             }
             return true;
+        }
+        // Only a deliberate OK press in the focused composer can submit.
+        // Home selection continues through the navigator, never a generic Enter.
+        if k == 4 {
+            if !down || self.field.running || self.field.pending || !modifiers_up() {
+                return true;
+            }
+            if probe(h, &self.ctx.exe, false, false) == Some(Kind::OpenPrompt) {
+                self.field.open_repeat = None;
+                if modifiers_up() && send_keys(&[13], h as HWND) {
+                    self.field.ready = false;
+                }
+                return true;
+            }
         }
         // A keyboard-focused prompt may have been clicked or focused by the
         // dictation helper after the initial field probe. Bind to it on key-down.

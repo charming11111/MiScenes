@@ -6,8 +6,8 @@ using System.IO.Compression;
 using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
-[assembly: AssemblyVersion("0.12.0.2")]
-[assembly: AssemblyInformationalVersion("0.12 Beta 2")]
+[assembly: AssemblyVersion("0.13.0.1")]
+[assembly: AssemblyInformationalVersion("0.13 Beta 1")]
 class Single {
     const string title="MiScenes";
     static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","MiScenes");
@@ -98,10 +98,8 @@ class Single {
                 Expand();
 #endif
                 string binder="BindRemote.exe";
-                if(force||!File.Exists(FileAt("App/remote.json"))||Run(binder,"--check",true)==2){
-                    if(!Ask("请先在 Windows 蓝牙设置中配对小米遥控器，按方向键唤醒。\n\n现在检测并绑定吗？仅对匹配的遥控器提示安装 Quarbor 驱动。已有驱动将直接复用。绑定后自动启动。"))return 0;
-                    if(Run(binder,"",true)!=0)return 1;
-                }
+                if(force||!File.Exists(FileAt("App/settings.json"))||!File.Exists(FileAt("App/remote.json"))||Run(binder,"--check",true)!=0)
+                    return Run(binder,"--setup",true);
                 return Run("App/MiScenes.exe","",false);
             }
         }catch(Exception e){if(!test)MessageBox.Show("启动失败，请确认已退出旧版并检查目录权限。\n"+e.Message,title);return 5;}

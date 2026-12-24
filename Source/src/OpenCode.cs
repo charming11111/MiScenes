@@ -92,10 +92,14 @@ partial class MiVoice {
             var old=Region;Region=region;if(old!=null)old.Dispose();
             if(!Visible)Show();
         }
+        A lastGrid;
+        readonly System.Diagnostics.Stopwatch fresh=new System.Diagnostics.Stopwatch();
         void Key(int k){
             if(GetForegroundWindow()!=target){Close();return;}
             var root=A.FromHandle(target);
-            var grid=Find(root,"home-grid");
+            bool reuse=k<2 && repeat.Enabled && lastGrid!=null && fresh.ElapsedMilliseconds<260;
+            var grid=reuse?lastGrid:Find(root,"home-grid");
+            if(!reuse)lastGrid=null;
             if(grid==null){
                 Hide();selected=false;
                 if(k<2&&Find(root,"composer")!=null){
@@ -104,7 +108,10 @@ partial class MiVoice {
                 }
                 return;
             }
-            if(!Read(grid))return;
+            if(!reuse){
+                if(!Read(grid))return;
+                if(k<2){lastGrid=grid;fresh.Restart();}
+            }
             if(k==4){
                 repeat.Stop();
                 if(!selected||!Visible){selected=true;Mark(true);return;}
@@ -140,7 +147,7 @@ partial class MiVoice {
             selected=true;Mark(true);
         }
         void Dispatch(int k){
-            try{Key(k);}catch{repeat.Stop();Hide();selected=false;}
+            try{Key(k);}catch{lastGrid=null;repeat.Stop();Hide();selected=false;}
         }
         void Listen(){
             var hwnd=Handle;

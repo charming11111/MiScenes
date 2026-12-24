@@ -44,7 +44,16 @@ internal sealed class AudioBridge : IDisposable {
     long keyUp=-1,drained=-1,stopped=-1,downCue=-1;
     public void Stopped(){if(keyUp>=0)stopped=timing.ElapsedMilliseconds-keyUp;}
     int samples,clipped;
-    readonly System.Collections.Generic.List<double> levels=new System.Collections.Generic.List<double>();
+    // Fixed 0.1 dB bins keep diagnostic work bounded even for long recordings.
+    readonly int[] levels=new int[911];
+    int windows;
+    double Percentile(int rank){
+        if(windows==0)return 0;
+        for(int i=0;i<levels.Length;i++){
+            rank-=levels[i];if(rank<0)return (i-910)/10.0;
+        }
+        return 0;
+    }
     static long Elapsed(){
         long start;
         return long.TryParse(Environment.GetEnvironmentVariable("MI_LAUNCH_MS"),out start)?DateTime.UtcNow.Ticks/10000-62135596800000L-start:0;
@@ -58,16 +67,17 @@ internal sealed class AudioBridge : IDisposable {
             if(x>=32760)clipped++;
             energy+=x*x;
             if(++samples==3200){
-                levels.Add(10*Math.Log10(Math.Max(1,energy/3200.0)/1073741824.0));
+                levels[910+(int)Math.Round(100*Math.Log10(Math.Max(1,energy/3200.0)/1073741824.0))]++;
+                windows++;
                 samples=0;energy=0;
             }
         }
     }
     string Stats(){
-        var a=levels.ToArray();Array.Sort(a);
+
         return String.Format(System.Globalization.CultureInfo.InvariantCulture,
             " launchToPcmMs={0} switchMs={1} invokeMs={2} playMs={3} clipped={4} windows={5} p10dB={6:F1} p90dB={7:F1}",
-            firstPcm,switched,invoked,playing,clipped,a.Length,a.Length>0?a[a.Length/10]:0,a.Length>0?a[a.Length*9/10]:0);
+            firstPcm,switched,invoked,playing,clipped,windows,Percentile(windows/10),Percentile(windows*9/10));
     }
     volatile bool bad;
     public volatile bool Manual;
