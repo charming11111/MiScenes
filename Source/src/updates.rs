@@ -4,9 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Networking::WinHttp::*;
 
 pub const REPO: &str = "https://github.com/charming11111/MiScenes";
-pub const VERSION: &str = "0.13 Beta 4";
-pub const TAG: &str = "v0.13-beta.4";
+pub const VERSION: &str = "0.13 Beta 5";
+pub const TAG: &str = "v0.13-beta.5";
 pub const TIMER: usize = 6100;
+pub const DOWNLOADED: u32 = WM_APP + 97;
 pub const READY: u32 = WM_APP + 96;
 
 #[derive(Clone, Default)]
@@ -16,6 +17,7 @@ pub enum Status {
     Checking,
     Current,
     New(String),
+    Downloading(String),
     Failed,
 }
 impl Status {
@@ -24,6 +26,7 @@ impl Status {
             Self::Idle => "检查 GitHub 上的正式版和测试版".into(),
             Self::Checking => "正在连接 GitHub…".into(),
             Self::Current => "已是最新版本".into(),
+            Self::Downloading(_) => "正在下载并校验，请勿退出".into(),
             Self::New(tag) => format!("发现新版本  {tag}"),
             Self::Failed => "未能检查更新，稍后可重试".into(),
         }
@@ -231,7 +234,10 @@ fn classify(tag: Option<String>) -> Status {
 }
 impl App {
     pub unsafe fn check_version(&mut self, manual: bool) {
-        if self.updates.pending.is_some() || (!manual && self.prefs.disable_updates) {
+        if matches!(self.updates.status, Status::Downloading(_))
+            || self.updates.pending.is_some()
+            || (!manual && self.prefs.disable_updates)
+        {
             return;
         }
         let cache = self.path.with_file_name("update-check-v2.json");
@@ -283,6 +289,12 @@ impl App {
         }
         view::update(self);
     }
+    pub unsafe fn download_finished(&mut self) {
+        if let Status::Downloading(tag) = &self.updates.status {
+            self.updates.status = Status::New(tag.clone());
+            view::update(self);
+        }
+    }
     pub unsafe fn about_action(&mut self, id: usize) {
         let url = match id {
             312 => {
@@ -298,9 +310,13 @@ impl App {
                 .to_string_lossy()
                 .to_string(),
             317 => match &self.updates.status {
+                Status::Downloading(_) => return,
                 Status::New(t) if version(t) > version(TAG) => {
                     if MessageBoxW(self.h,w("下载并校验 GitHub 安装包？完成后会打开文件夹。请退出 MiScenes，再双击安装包升级，原配置保留。").as_ptr(),w("在线升级").as_ptr(),MB_YESNO)!=IDYES{return;}
-                    download(t.clone());
+                    let tag = t.clone();
+                    self.updates.status = Status::Downloading(tag.clone());
+                    view::update(self);
+                    download(tag, self.h as usize);
                     return;
                 }
                 _ => format!("{REPO}/releases"),
@@ -421,15 +437,12 @@ fn save_package(tag: &str) -> Option<()> {
     }
     Some(())
 }
-fn download(tag: String) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    if BUSY.swap(true, Ordering::SeqCst) {
-        return;
-    }
+fn download(tag: String, hwnd: usize) {
     std::thread::spawn(move || {
         let result = save_package(&tag);
-        BUSY.store(false, Ordering::SeqCst);
+        unsafe {
+            PostMessageW(hwnd as _, DOWNLOADED, 0, 0);
+        }
         if result.is_none() {
             unsafe {
                 if MessageBoxW(
@@ -471,8 +484,8 @@ fn releases() {
     assert!(version("v0.10") > version("v0.9.99"));
     assert!(version("v0.8-beta.1/../../").is_none());
     assert!(version("v0.7-beta.2") < version(TAG));
-    let data=br#"[{"tag_name":"v0.13-beta.5","draft":false,"prerelease":true},{"tag_name":"v3.0","draft":true,"prerelease":false},{"tag_name":"v0.1-beta.2","draft":false,"prerelease":true}]"#;
-    assert_eq!(newest(data).as_deref(), Some("v0.13-beta.5"));
+    let data=br#"[{"tag_name":"v0.13-beta.6","draft":false,"prerelease":true},{"tag_name":"v3.0","draft":true,"prerelease":false},{"tag_name":"v0.1-beta.2","draft":false,"prerelease":true}]"#;
+    assert_eq!(newest(data).as_deref(), Some("v0.13-beta.6"));
     assert!(matches!(classify(newest(data)), Status::New(_)));
     assert!(matches!(classify(newest(b"[]")), Status::Failed));
     assert!(matches!(classify(Some(TAG.into())), Status::Current));

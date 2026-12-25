@@ -3034,6 +3034,7 @@ fn main() {
                         SetTimer(h, updates::TIMER, 3600000, None);
                         app.check_version(false);
                     }
+                    updates::DOWNLOADED => app.download_finished(),
                     updates::READY => app.version_result(),
                     playback::CHANGED=>app.sync(),
                     WM_TIMER if msg.wParam==playback::RECHECK=>{

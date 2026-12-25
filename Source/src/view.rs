@@ -502,7 +502,7 @@ impl Canvas {
             self.option(v,233,311,"自动检查更新","每 24 小时检查一次 GitHub，仅提醒，不自动安装",!v.prefs.disable_updates);
             self.txt(265,311,305,&v.release.description(),14,SOFT,false);
             self.action(v,312,[576,306,128,40],if matches!(v.release, updates::Status::Checking) {"检查中…"} else {"检查更新"},"",false);
-            self.action(v,317,[715,306,144,40],if matches!(v.release,updates::Status::New(_)) {"在线升级"} else {"版本下载"},"@\u{e896}",true);
+            self.action(v,317,[715,306,144,40],if matches!(v.release,updates::Status::Downloading(_)) {"下载中…"} else if matches!(v.release,updates::Status::New(_)) {"在线升级"} else {"版本下载"},"@\u{e896}",true);
             self.action(v,313,[244,377,310,48],"GitHub 项目主页","@\u{e8a7}",false);
             self.action(v,314,[569,377,310,48],"问题反馈","@\u{e939}",false);
             self.action(v,316,[244,435,310,48],"个人非商业使用许可","@\u{e8a5}",false);

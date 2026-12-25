@@ -6,8 +6,8 @@ using System.IO.Compression;
 using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
-[assembly: AssemblyVersion("0.13.0.4")]
-[assembly: AssemblyInformationalVersion("0.13 Beta 4")]
+[assembly: AssemblyVersion("0.13.0.5")]
+[assembly: AssemblyInformationalVersion("0.13 Beta 5")]
 class Single {
     const string title="MiScenes";
     static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","MiScenes");
