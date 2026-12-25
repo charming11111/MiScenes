@@ -20,11 +20,11 @@ partial class BindRemote {
         }
     }
     static bool Match(Node n) {
-        return n.present && Regex.IsMatch(n.instanceId??"", @"^BTHLEDEVICE\\\{00001812-0000-1000-8000-00805F9B34FB\}_DEV_VID&012717_PID&32B8_REV&0004_[0-9A-F]{12}\\[A-F0-9&]+$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        return n.present && Regex.IsMatch(n.instanceId??"", @"^BTHLEDEVICE\\\{00001812-0000-1000-8000-00805F9B34FB\}_DEV_VID&012717_PID&32B8_REV&(?:0004|00A4)_[0-9A-F]{12}\\[A-F0-9&]+$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     }
     static string selected;
     static Node Select(Node[] nodes){
-        if(nodes.Length==0)throw new Exception("没有在线的匹配设备。请唤醒 2717:32B8 Rev 0004。");
+        if(nodes.Length==0)throw new Exception("没有在线的匹配设备。请唤醒 2717:32B8 Rev 0004 或 00A4。");
         if(selected!=null)return nodes.Single(x=>String.Equals(x.instanceId,selected,StringComparison.OrdinalIgnoreCase));
         if(nodes.Length==1){selected=nodes[0].instanceId;return nodes[0];}
         if(check){
@@ -36,7 +36,8 @@ partial class BindRemote {
             var list=new ListBox{Left=16,Top=16,Width=435,Height=140};
             foreach(var n in nodes){
                 var mac=Regex.Match(n.instanceId,@"_([A-Fa-f0-9]{12})\\").Groups[1].Value;
-                list.Items.Add("小米 D79C100127AC5    "+mac+"    "+(n.bound?"已绑定":"未绑定"));
+                var model=n.instanceId.ToUpperInvariant().Contains("REV&00A4_")?"小米 00A4":"小米 0004";
+                list.Items.Add(model+"    "+mac+"    "+(n.bound?"已绑定":"未绑定"));
             }
             var ok=new Button{Text="选择设备",Left=330,Top=164,Width=120,Height=34,DialogResult=DialogResult.OK};
             box.Controls.AddRange(new Control[]{list,ok});

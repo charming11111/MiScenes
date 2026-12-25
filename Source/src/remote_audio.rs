@@ -18,6 +18,7 @@ use std::sync::{
 };
 // EOF closes a session. Send the release byte only after all queued audio.
 struct Feed {
+    slot:usize,
     tx: SyncSender<Vec<u8>>,
     released: Arc<AtomicBool>,
 }
@@ -32,10 +33,11 @@ fn drain(mut pipe: impl Write, rx: std::sync::mpsc::Receiver<Vec<u8>>, released:
     }
 }
 static FEED: Mutex<Option<Feed>> = Mutex::new(None);
-pub fn arm(pipe: ChildStdin) {
+pub fn arm(slot:usize,pipe: ChildStdin) {
     let (tx, rx) = sync_channel::<Vec<u8>>(200);
     let released = Arc::new(AtomicBool::new(false));
     *FEED.lock().unwrap() = Some(Feed {
+        slot,
         tx,
         released: released.clone(),
     });
@@ -55,7 +57,14 @@ pub fn finish(release: bool) {
 extern "system" {
     fn PeekNamedPipe(h: isize, b: usize, n: u32, c: usize, a: *mut u32, left: usize) -> i32;
 }
+pub fn finish_slot(slot:usize,release:bool){
+    let mut feed=FEED.lock().unwrap();
+    if feed.as_ref().is_some_and(|f|f.slot==slot){
+        if let Some(f)=feed.take(){f.close(release);}
+    }
+}
 pub struct Session {
+    slot:usize,
     held: Option<Instant>,
     active: bool,
     id: u64,
@@ -67,9 +76,9 @@ pub struct Session {
     prev: Option<u8>,
 }
 impl Session {
-    pub fn new() -> Self {
+    pub fn new(slot:usize) -> Self {
         Self {
-            held: None,
+            slot, held: None,
             active: false,
             id: 1,
             last: Instant::now(),
@@ -113,12 +122,12 @@ impl Session {
     }
     pub fn read(&mut self, f: &mut File) -> std::io::Result<Vec<u8>> {
         while let Some(start) = self.held {
-            let requested = FEED.lock().unwrap().is_some();
+            let requested = FEED.lock().unwrap().as_ref().is_some_and(|f|f.slot==self.slot);
             if start.elapsed() > Duration::from_secs(60)
                 || (self.active
                     && (!requested || self.last.elapsed() > Duration::from_millis(1500)))
             {
-                finish(false);
+                finish_slot(self.slot,false);
                 self.stop(f)?;
                 break;
             }
@@ -144,7 +153,7 @@ impl Session {
             }
             [5, 0, ..] | [1, 0, 0, 0, 0, 0, 0, 0, 0] => {
                 if self.active {
-                    finish(true);
+                    finish_slot(self.slot,true);
                 }
                 self.stop(f)?;
             }
@@ -169,9 +178,9 @@ impl Session {
                         .lock()
                         .unwrap()
                         .as_ref()
-                        .map_or(true, |tx| tx.tx.try_send(frame.to_vec()).is_err());
+                        .map_or(true, |tx| tx.slot!=self.slot || tx.tx.try_send(frame.to_vec()).is_err());
                     if failed {
-                        finish(false);
+                        finish_slot(self.slot,false);
                         self.stop(f)?
                     }
                 }
@@ -183,11 +192,23 @@ impl Session {
 }
 
 #[test]
+fn inactive_remote_cannot_release_recording(){
+    let (tx,rx)=sync_channel(1);
+    let released=Arc::new(AtomicBool::new(false));
+    *FEED.lock().unwrap()=Some(Feed{slot:1,tx,released:released.clone()});
+    finish_slot(0,false);
+    assert!(matches!(rx.try_recv(),Err(std::sync::mpsc::TryRecvError::Empty)));
+    finish_slot(1,true);
+    assert!(released.load(Ordering::Acquire));
+    assert!(matches!(rx.try_recv(),Err(std::sync::mpsc::TryRecvError::Disconnected)));
+}
+#[test]
 fn release_after_full_queue_and_abort() {
     for manual in [false, true] {
         let (tx, rx) = sync_channel(1);
         let released = Arc::new(AtomicBool::new(false));
         let feed = Feed {
+            slot:0,
             tx,
             released: released.clone(),
         };

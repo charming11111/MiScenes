@@ -28,10 +28,10 @@ internal static class VoiceHealth {
         Func<string,string> a=k=>Value(s,k),b=k=>Value(t,k);
         var lines=new System.Collections.Generic.List<string>();
         string state=Environment.GetEnvironmentVariable("MI_DIRECT");
-        bool model=false;
-        try{model=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"remote.json")).ToUpperInvariant().Contains("VID&012717_PID&32B8_REV&0004");}catch{}
+        string model=null;
+        try{var id=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"remote.json")).ToUpperInvariant();foreach(var rev in new[]{"0004","00A4"})if(id.Contains("VID&012717_PID&32B8_REV&"+rev+"_"))model=rev;}catch{}
         lines.Add("设备与音频路径");
-        lines.Add("型号标识    "+(model?"匹配 2717 / 32B8 / 0004":"未匹配，请检查设备绑定")+"     蓝牙与 Quarbor    "+(state=="1"?"打开时直连":"未确认直连"));
+        lines.Add("型号标识    "+(model!=null?"匹配 2717 / 32B8 / "+model:"未匹配，请检查设备绑定")+"     蓝牙与 Quarbor    "+(state=="1"?"打开时直连":"未确认直连"));
         lines.Add("遥控器按键    "+(Environment.GetEnvironmentVariable("MI_KEYS")=="1"?"本次运行已收到按键":"待检测，请在主界面使用按键检测"));
         try{using(var d=new MiSbc())lines.Add("mSBC 解码器    正常");}catch{lines.Add("解码器异常，请修复安装");}
         string pair="不可用";try{pair=AudioBridge.Pair();}catch{}

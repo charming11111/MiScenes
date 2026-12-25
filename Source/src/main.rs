@@ -368,6 +368,8 @@ struct App {
     player: runtime::Player,
     updates: updates::Checker,
     page_settings: usize,
+    remote_ids:Vec<String>,
+    remote_slot:usize,
     low_warned: bool,
     recent: std::collections::VecDeque<String>,
     panel_voice: bool,
@@ -1551,7 +1553,7 @@ impl App {
                 if self.pressed.contains(&self.c.codes[7]){self.erase_pipe = child.stdin.take();}else{drop(child.stdin.take());}
             } else {
                 if remote_hold {
-                    quarbor::remote_audio::arm(child.stdin.take().unwrap());
+                    quarbor::remote_audio::arm(self.remote_slot,child.stdin.take().unwrap());
                 } else {
                     self.voice_pipe = child.stdin.take();
                 }
@@ -2026,7 +2028,7 @@ impl App {
                             .spawn()
                     {
                         self.author_busy = true;
-                        if (field||search) && self.prefs.computer_mic {self.voice_pipe=child.stdin.take();}else{quarbor::remote_audio::arm(child.stdin.take().unwrap());}
+                        if (field||search) && self.prefs.computer_mic {self.voice_pipe=child.stdin.take();}else{quarbor::remote_audio::arm(self.remote_slot,child.stdin.take().unwrap());}
                         let win = self.h as usize;
                         std::thread::spawn(move || {
                             let status = child.wait().ok().and_then(|s| s.code()).unwrap_or(6);
@@ -2569,6 +2571,7 @@ fn main() {
             player: runtime::Player::new(h),
             updates: Default::default(),
             page_settings: 0,
+            remote_ids:quarbor::bindings(&remote),remote_slot:0,
             low_warned: false,
             recent: Default::default(),
             panel_voice: false,
@@ -2627,14 +2630,20 @@ fn main() {
         app.pointer.speed = app.prefs.speed;
         app.prefs.apply();
         view::chrome(h);
-        if use_q {
-            let hwnd = h as usize;
-            let binding = remote.clone();
+        let mut held_remote_key=false;
+        let mut links=Vec::new();
+        for (slot,id) in app.remote_ids.iter().cloned().enumerate(){
+            let hwnd=h as usize;
+            let link=quarbor::Link::default();
+            let signal=link.epoch.clone();
+            links.push(link);
+            let binding=id.clone();
+            let channel=(slot as isize)<<2;
             std::thread::spawn(move || {
-                quarbor::watch_link(binding, |online| PostMessageW(hwnd as _, REMOTE, 0, if online {3} else {2}) != 0)
+                quarbor::watch_link(binding, |online| PostMessageW(hwnd as _,REMOTE,0,channel+if online {3}else{2})!=0)
             });
             std::thread::spawn(move || {
-                quarbor::listen(remote, |k, d| PostMessageW(hwnd as _, REMOTE, k, d) != 0)
+                quarbor::listen(id,slot,signal,|k,d| PostMessageW(hwnd as _,REMOTE,k,channel+d)!=0)
             });
         }
         let restart = WM_APP + 3;
@@ -2668,8 +2677,7 @@ fn main() {
         if std::env::args().any(|a| a == "--safe") {
             app.toggle_guard();
         }
-        let mut pipe_ready = false;
-        let mut ble_ready = true;
+
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, nil(), 0, 0) > 0 {
             if msg.hwnd == h && msg.message == WM_MOUSEWHEEL && app.editing == 0 && app.guard.is_none()
@@ -2918,20 +2926,27 @@ fn main() {
                         continue;
                     }
                     REMOTE if use_q => {
-                        // A fresh key can arrive before the Bluetooth status callback.
-                        let wake = !ble_ready && pipe_ready && (1..=511).contains(&msg.wParam) && msg.lParam == 1;
-                        if msg.wParam == 0 || wake {
-                            if wake {
-                                ble_ready = true;
-                            } else {
-                                match msg.lParam {
-                                    0 | 1 => pipe_ready = msg.lParam == 1,
-                                    2 | 3 => ble_ready = msg.lParam == 3,
-                                    _ => continue,
-                                }
+                        let slot=(msg.lParam as usize)>>2;
+                        let event=msg.lParam&3;
+                        let Some(link)=links.get_mut(slot) else{continue};
+                        let switched=slot!=app.remote_slot;
+                        if msg.wParam==0 {
+                            link.status(event);
+                            if switched{continue}
+                        }else{
+                            if !quarbor::CODES.contains(&(msg.wParam as u16)){continue}
+                            let busy=switched && (held_remote_key||app.power_start.is_some()||!app.pressed.is_empty()||app.g.iter().any(|g|g.busy())
+                                ||app.author_busy||app.field.running||app.stream_pending.is_some()
+                                ||app.voice_pipe.is_some()||app.waiting_hold.is_some()||app.pending_send);
+                            if !link.accept(!switched,event==1,busy){continue}
+                            held_remote_key=event==1;
+                            if switched {
+                                app.remote_slot=slot;
+                                app.low_warned=false;
                             }
-                            if app.direct == (pipe_ready && ble_ready) && app.reconnecting == !app.direct {continue}
-                            app.direct = pipe_ready && ble_ready;
+                        }
+                        if switched || app.direct!=link.ready() || app.reconnecting==app.direct {
+                            app.direct=link.ready();
                             app.reconnecting = !app.direct;
                             app.battery_update();
                             if !app.direct {
@@ -2939,7 +2954,8 @@ fn main() {
                                 app.cancel_power();
                                 app.erase_pipe.take();
                                 app.voice_pipe.take();
-                                quarbor::link_lost();
+                                held_remote_key=false;
+                                quarbor::remote_audio::finish_slot(slot,false);
                                 app.stream_pending=None;
                                 app.recall_target=None;
                                 KillTimer(app.h,64);
@@ -2966,9 +2982,14 @@ fn main() {
                             view::update(&app);
                         }
                         if app.direct && (1..=511).contains(&msg.wParam) {
+                            if switched {
+                                let id=&app.remote_ids[slot];
+                                let rev=if id.contains("REV&00A4_"){"00A4"}else{"0004"};
+                                app.operation_notice(&format!("已切换 · 小米 {}",rev));
+                            }
                             app.edge(
                                 msg.wParam as u16,
-                                msg.lParam == 1,
+                                event == 1,
                                 (msg.wParam & 255) as u16,
                             );
                         }

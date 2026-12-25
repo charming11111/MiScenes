@@ -1,14 +1,13 @@
 use super::*;
 use windows_sys::Win32::Devices::{DeviceAndDriverInstallation::*, Properties::*};
+#[cfg(test)]
 pub fn level(path: &std::path::Path) -> Option<u8> {
     let info: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     let id = info["InstanceId"].as_str()?;
-    if !id
-        .to_ascii_uppercase()
-        .contains("VID&012717_PID&32B8_REV&0004")
-    {
-        return None;
-    }
+    level_id(id)
+}
+fn level_id(id:&str)->Option<u8>{
+    if !quarbor::supported(id) {return None;}
     let (mut node, mut parent, mut len, mut kind, mut value) = (0, 0, 1, 0, 0u8);
     let key = DEVPROPKEY {
         fmtid: windows_sys::core::GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5),
@@ -27,7 +26,7 @@ pub fn level(path: &std::path::Path) -> Option<u8> {
 impl App {
     pub(super) unsafe fn battery_update(&mut self) {
         let next = if self.direct {
-            level(&self.path.with_file_name("remote.json"))
+            self.remote_ids.get(self.remote_slot).and_then(|id|level_id(id))
         } else {
             None
         };

@@ -70,9 +70,11 @@ struct DeviceProfile{
 }
 const DEVICES:&[DeviceProfile]=&[
     DeviceProfile{name:"D79C100127AC5",prefix:Some(r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&012717_PID&32B8_REV&0004_"),keys:Some(&CODES),voice:true},
+    DeviceProfile{name:"Xiaomi 00A4",prefix:Some(r"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&012717_PID&32B8_REV&00A4_"),keys:Some(&CODES),voice:true},
     DeviceProfile{name:"Xiaomi 2 Pro",prefix:None,keys:None,voice:false},
     DeviceProfile{name:"Chromecast",prefix:None,keys:None,voice:false},
 ];
+pub(super) fn supported(id:&str)->bool{profile(&id.to_ascii_uppercase()).is_some()}
 fn profile(id:&str)->Option<&'static DeviceProfile>{
     DEVICES.iter().find(|d|d.prefix.is_some_and(|p|id.strip_prefix(p).is_some_and(|s|{
         let Some((address,instance))=s.split_once('\\') else{return false};
@@ -83,18 +85,27 @@ fn profile(id:&str)->Option<&'static DeviceProfile>{
 fn only_verified_remote(){
     let id=format!("{}0123456789AB\\1&2",DEVICES[0].prefix.unwrap());
     assert!(profile(&id).is_some());
+    let new=id.replace("REV&0004","REV&00A4");
+    assert!(supported(&new.to_ascii_lowercase()));
+    assert_eq!(address(&new),address(&id));
+    assert!(!supported(&new.replace("00A4","00A5")));
+    assert!(!supported(&new.replace("32B8","32B9")));
     assert!(profile(&id.replace("REV&0004","REV&0005")).is_none());
     assert!(profile(&id.replace("89AB","89ZZ")).is_none());
     assert!(profile("Chromecast").is_none());
 }
+#[allow(dead_code)]
 pub fn connect(path: &std::path::Path) -> R<File> {
     let info: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let id = info["InstanceId"]
         .as_str()
         .ok_or_else(bad)?
         .to_ascii_uppercase();
+    open_device(&id)
+}
+fn open_device(id:&str)->R<File>{
     let d=profile(&id).ok_or_else(bad)?;
-    if d.name!="D79C100127AC5"||!d.voice||d.keys!=Some(&CODES){return Err(bad())}
+    if !matches!(d.name,"D79C100127AC5"|"Xiaomi 00A4")||!d.voice||d.keys!=Some(&CODES){return Err(bad())}
     let hash = id
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
@@ -159,9 +170,80 @@ pub fn key(b: &[u8]) -> Option<u16> {
 #[path = "remote_audio.rs"]
 pub mod remote_audio;
 
-static LINK_EPOCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-pub fn link_lost() {
-    LINK_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+pub fn bindings(path:&std::path::Path)->Vec<String>{
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
+    let Some(first)=std::fs::read(path).ok()
+        .and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v|Some(v["InstanceId"].as_str()?.to_ascii_uppercase()))
+        .filter(|s|supported(s)) else{return vec![]};
+    let mut ids=vec![first];
+    if path.with_file_name("fixed-remote.flag").exists(){return ids}
+    let filter:Vec<u16>="BTHLEDEVICE\0".encode_utf16().collect();
+    let mut buf=vec![0u16;131072];
+    unsafe{
+        if CM_Get_Device_ID_ListW(filter.as_ptr(),buf.as_mut_ptr(),buf.len() as u32,257)!=0{return ids}
+    }
+    for row in buf.split(|&x|x==0).take_while(|v|!v.is_empty()){
+        let id=String::from_utf16_lossy(row).to_ascii_uppercase();
+        if supported(&id)&&!ids.contains(&id){ids.push(id)}
+    }
+    ids
+}
+#[derive(Default)]
+pub struct Link {
+    pub pipe:bool,
+    pub offline:bool,
+    pub epoch:std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+impl Link{
+    pub fn ready(&self)->bool{self.pipe&&!self.offline}
+    pub fn status(&mut self,event:isize){
+        match event{0=>self.pipe=false,1=>self.pipe=true,2=>self.offline=true,3=>self.offline=false,_=>return}
+        if !self.ready(){self.epoch.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}
+    }
+    pub fn accept(&mut self,same:bool,down:bool,busy:bool)->bool{
+        if !self.pipe || (!same && (!down||busy)){return false}
+        if down{self.offline=false}
+        self.ready()
+    }
+}
+#[test]
+fn alternating_and_overlapping_remotes(){
+    let mut links=[Link::default(),Link::default()];
+    for link in &mut links {link.status(1);}
+    let mut active=0;
+    let mut held=false;
+    for i in 0..1000 {
+        let next=1-active;
+        let owner=active;
+        for (slot,down,expected) in [
+            (next,true,true),(owner,true,false),(owner,false,false),
+            (next,false,true),(owner,false,false),
+        ]{
+            let ok=links[slot].accept(slot==active,down,held);
+            assert_eq!(ok,expected,"step {i}");
+            if ok{active=slot;held=down;}
+        }
+        assert_eq!(active,next);
+        assert!(!held);
+        links[owner].status(2);
+        assert!(links[active].ready());
+        assert!(!links[owner].accept(false,true,true));
+        links[owner].status(3);
+    }
+}
+#[test]
+fn switching_guard(){
+    let mut link=Link::default();
+    assert!(!link.accept(false,true,false));
+    link.status(1);
+    assert!(!link.accept(false,true,true));
+    assert!(!link.accept(false,false,false));
+    link.status(2);
+    assert!(link.accept(false,true,false));
+    assert!(link.accept(true,false,true));
+    link.status(0);
+    assert!(!link.ready());
 }
 fn address(id: &str) -> Option<u64> {
     let prefix = profile(id)?.prefix?;
@@ -172,11 +254,9 @@ fn bound_address_only() {
     assert_eq!(address(&format!("{}0123456789AB\\1&2", DEVICES[0].prefix.unwrap())),Some(0x0123456789AB));
     assert_eq!(address("UNKNOWN_0123456789AB\\1&2"),None);
 }
-pub fn watch_link(path: std::path::PathBuf, mut notify: impl FnMut(bool) -> bool) {
+pub fn watch_link(id:String, mut notify: impl FnMut(bool) -> bool) {
     use windows::{Devices::Bluetooth::{BluetoothLEDevice,BluetoothConnectionStatus},Foundation::TypedEventHandler};
-    let Some(addr) = std::fs::read(path).ok()
-        .and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v|address(&v["InstanceId"].as_str()?.to_ascii_uppercase())) else {return};
+    let Some(addr)=address(&id) else{return};
     let mut last=None;
     loop {
         let mut watch = || -> windows::core::Result<bool> {
@@ -216,23 +296,23 @@ fn short_connections_preserve_backoff() {
     }
 }
 
-pub fn listen(path: std::path::PathBuf, mut emit: impl FnMut(usize, isize) -> bool) {
+pub fn listen(id:String, slot:usize, signal:std::sync::Arc<std::sync::atomic::AtomicUsize>, mut emit: impl FnMut(usize, isize) -> bool) {
     let mut waiting = false;
     let mut retry = 0usize;
     loop {
-        if let Ok(mut f) = connect(&path) {
+        if let Ok(mut f) = open_device(&id) {
             if !emit(0, 1) {
                 return;
             }
             let connected = std::time::Instant::now();
             let mut last = 0;
-            let mut epoch = LINK_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
-            let mut stream = remote_audio::Session::new();
+            let mut epoch = signal.load(std::sync::atomic::Ordering::Relaxed);
+            let mut stream = remote_audio::Session::new(slot);
             while let Ok(b) = stream.read(&mut f) {
                 if b.first() != Some(&1) {
                     continue;
                 }
-                let current = LINK_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+                let current = signal.load(std::sync::atomic::Ordering::Relaxed);
                 if epoch != current {
                     last = 0;
                     epoch = current;
@@ -249,7 +329,7 @@ pub fn listen(path: std::path::PathBuf, mut emit: impl FnMut(usize, isize) -> bo
                 }
                 last = now;
             }
-            remote_audio::finish(false);
+            remote_audio::finish_slot(slot,false);
             waiting = false;
             retry = retry_after_connection(retry, connected.elapsed());
         }

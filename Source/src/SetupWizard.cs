@@ -86,7 +86,7 @@ partial class BindRemote {
         Label title,info,details;
         Button prev,next,refresh,action,link;
         ComboBox mode;
-        CheckBox tray,update,mute,start,smart;
+        CheckBox tray,update,mute,start,smart,automatic;
         NumericUpDown volume;
         int page,initial,oldVolume;
         bool busy;
@@ -125,6 +125,7 @@ partial class BindRemote {
             start.Enabled=Login()==""||start.Checked;
             var cfg=LoadMap(AppFile("scenes.json"));
             smart=Option(30,346,"智能匹配场景",!Flag(cfg,"uniform")&&(!cfg.ContainsKey("auto")||Flag(cfg,"auto")));
+            automatic=Option(30,397,"自动切换已绑定的遥控器",!File.Exists(AppFile("fixed-remote.flag")));
             volume=Add(new NumericUpDown{Maximum=100},330,350,97,34,"");
             int v;var f=AppFile("cue-volume.txt");
             oldVolume=File.Exists(f)&&int.TryParse(File.ReadAllText(f),out v)?Math.Max(0,Math.Min(100,v)):70;
@@ -133,12 +134,12 @@ partial class BindRemote {
             Action render=()=>{
                 title.Text=new[]{"01   /   蓝牙与遥控器","02   /   语音输入","03   /   使用偏好与验证"}[page];
                 details.Text=new[]{
-                    "支持小米 D79C100127AC5  ·  2717:32B8 Rev 0004\n打开蓝牙设置，按住主页＋菜单约 5 秒，添加遥控器。\n已配对请按方向键唤醒。修复前会显示目标设备，请核对后授权。\n首次使用须完成绑定。只用按键可以跳过虚拟声卡。",
+                    "小米 2717:32B8 · 0004 / 00A4，多台时按版本和地址选择\n打开蓝牙设置，按住主页＋菜单约 5 秒，添加遥控器。\n已配对请按方向键唤醒。修复前会显示目标设备，请核对后授权。\n首次使用须完成绑定。只用按键可以跳过虚拟声卡。",
                     "遥控器收音需要普通播放端 CABLE Input 和录制端 CABLE Output。\n缺失时请从官网安装驱动，按安装器要求重启。无需启用 16ch。\n若 Windows 听写无声，在 Win + H 设置中选择 CABLE Output。\n自动修复仅在可用通道唯一时修正软件选择。",
                     "完成后在「入门」检查按键和电量，进入「语音中心」测试收音。\n实际按键、音质和 Windows 听写尚需实测。"
                 }[page];
                 mode.Visible=page==1;link.Visible=action.Visible=page!=2;
-                foreach(Control c in new Control[]{tray,update,start,smart,mute,volume,caption})c.Visible=page==2;
+                foreach(Control c in new Control[]{tray,update,start,smart,automatic,mute,volume,caption})c.Visible=page==2;
                 prev.Enabled=page!=0;next.Text=page==2?"保存并打开":"下一步";
                 link.Text=page==0?"打开蓝牙设置":"VB-CABLE 官网";
                 action.Text=page==0?"安装驱动 / 修复绑定":"自动修复音频通道";
@@ -198,6 +199,8 @@ partial class BindRemote {
             if(smart.Checked!=(!Flag(cfg,"uniform")&&(!cfg.ContainsKey("auto")||Flag(cfg,"auto")))){
                 cfg["auto"]=smart.Checked;cfg["uniform"]=false;Save(f,json.Serialize(cfg));
             }
+            f=AppFile("fixed-remote.flag");
+            if(automatic.Checked)File.Delete(f);else Save(f,"1");
             if(oldVolume!=volume.Value)Save(AppFile("cue-volume.txt"),volume.Value.ToString());
             f=AppFile("keep-sound.flag");
             if(mute.Checked)File.Delete(f);else Save(f,"1");

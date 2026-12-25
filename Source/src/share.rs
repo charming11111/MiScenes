@@ -154,7 +154,7 @@ impl App{
             11=>prefs.quiet_mode=!prefs.quiet_mode,
             12=>prefs.quiet_ops=!prefs.quiet_ops,
             13=>prefs.quiet_voice=!prefs.quiet_voice,
-            14=>{alert(self.h,&format!("小米 D79C100127AC5 · S.V. 3.6.0.4\n2717 / 32B8 / 0004 · {}\n\n小米 2 Pro、Chromecast 尚未验证。请勿给不匹配的设备安装驱动。",if self.direct{"直连中"}else{"未连接"}));return Ok(())},
+            14=>{alert(self.h,&format!("小米蓝牙语音遥控器 · 2717 / 32B8\n支持版本 0004、00A4 · {}\n\n小米 2 Pro、Chromecast 尚未验证。请勿给不匹配的设备安装驱动。",if self.direct{"直连中"}else{"未连接"}));return Ok(())},
             16=>prefs.mouse_hold=!prefs.mouse_hold,
             15=>{let note=review(&mut c)?;if note.is_empty(){alert(self.h,"未发现失效的 EXE 路径");return Ok(())}if !ask(self.h,&format!("应用以下修复？{note}")){return Ok(())}},
             _=>return Ok(())
