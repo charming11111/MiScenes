@@ -6,20 +6,26 @@ using System.IO.Compression;
 using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
-[assembly: AssemblyVersion("0.13.0.5")]
-[assembly: AssemblyInformationalVersion("0.13 Beta 5")]
+[assembly: AssemblyVersion("0.14.0.1")]
+[assembly: AssemblyInformationalVersion("0.14 Beta 1")]
 class Single {
     const string title="MiScenes";
     static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","MiScenes");
     static string FileAt(string name){return Path.Combine(root,name);}
     static bool Ask(string text){return MessageBox.Show(text,title,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
+    static bool NewerInstalled(){
+        string exe=FileAt("App/MiScenes.exe");
+        Version installed;
+        return File.Exists(exe)&&Version.TryParse(FileVersionInfo.GetVersionInfo(exe).FileVersion,out installed)
+            &&installed>Assembly.GetExecutingAssembly().GetName().Version;
+    }
     static bool SameBuild(){
 #if INSTALLED
         return File.Exists(FileAt("App/MiScenes.exe"));
 #else
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("files"))
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
-            foreach(var name in new[]{"App/MiScenes.exe","App/MiVoice.exe","App/MiSbc.dll","App/MiAuthor.exe","App/NAudio.dll"}){
+            foreach(var name in new[]{"App/MiScenes.exe","App/MiScenesUpdater.exe","App/MiVoice.exe","App/MiSbc.dll","App/MiAuthor.exe","App/NAudio.dll"}){
                 var entry=zip.GetEntry(name);
                 if(entry==null||!File.Exists(FileAt(name)))return false;
                 using(var input=entry.Open())
@@ -91,11 +97,11 @@ class Single {
                     }
                 }
                 if(running){
-                    if(!force&&local&&SameBuild())return Run("App/MiScenes.exe","",false);
+                    if(!force&&local&&(NewerInstalled()||SameBuild()))return Run("App/MiScenes.exe","",false);
                     MessageBox.Show("请先退出正在运行的 MiScenes，再更新或重新绑定遥控器。",title);return 0;
                 }
 #if !INSTALLED
-                Expand();
+                if(!NewerInstalled())Expand();
 #endif
                 string binder="BindRemote.exe";
                 if(force||!File.Exists(FileAt("App/settings.json"))||!File.Exists(FileAt("App/remote.json"))||Run(binder,"--check",true)!=0)

@@ -18,4 +18,6 @@ foreach($name in 'MiScenes.exe','MiVoice.exe','MiSbc.dll','MiAuthor.exe','NAudio
 Copy-Item "$rel\BindRemote.exe" . -Force
 Copy-Item LICENSE App\LICENSE.txt -Force
 Copy-Item Source\NAudio-LICENSE.txt App -Force
+& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.Web.Extensions.dll /win32icon:App\MiScenes-Fluent.ico /out:App\MiScenesUpdater.exe Source\src\Updater.cs
+if($LASTEXITCODE){throw 'Updater build failed'}
 Write-Host 'Build ready. Run BindRemote.exe, then App\MiScenes.exe.'
