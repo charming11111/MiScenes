@@ -500,9 +500,14 @@ impl Canvas {
             self.action(v,318,[555,149,175,36],"@charming11111","",false);
             self.rect([244,233,635,128],16,WHITE);
             self.option(v,233,311,"自动检查更新","每 24 小时检查一次 GitHub，仅提醒，不自动安装",!v.prefs.disable_updates);
-            self.txt(265,311,305,&v.release.description(),14,SOFT,false);
-            self.action(v,312,[576,306,128,40],if matches!(v.release, updates::Status::Checking) {"检查中…"} else {"检查更新"},"",false);
-            self.action(v,317,[715,306,144,40],if matches!(v.release,updates::Status::Downloading(_)) {"下载中…"} else if matches!(v.release,updates::Status::New(_)) {"在线升级"} else {"版本下载"},"@\u{e896}",true);
+            self.txt(265,311,430,&v.release.description(),14,SOFT,false);
+            let (id, label) = match &v.release {
+                updates::Status::New(_) => (317,"立即升级"),
+                updates::Status::Downloading(_) => (317,"升级中…"),
+                updates::Status::Checking => (312,"检查中…"),
+                _ => (312,"检查更新"),
+            };
+            self.action(v,id,[715,306,144,40],label,"",true);
             self.action(v,313,[244,377,310,48],"GitHub 项目主页","@\u{e8a7}",false);
             self.action(v,314,[569,377,310,48],"问题反馈","@\u{e939}",false);
             self.action(v,316,[244,435,310,48],"个人非商业使用许可","@\u{e8a5}",false);
@@ -1261,8 +1266,14 @@ fn render_and_check_targets() {
             UI.with_borrow_mut(|v| v.page_settings=3);
             render(dc);
             GdiFlush();
-            for (x,y,id) in [(612,165,318),(821,259,311),(608,320,312),(750,320,317),(368,401,313),(651,401,314),(381,456,316),(690,456,315)]{
+            for (x,y,id) in [(612,165,318),(821,259,311),(750,320,312),(368,401,313),(651,401,314),(381,456,316),(690,456,315)]{
                 assert_eq!(hit(x+y*65536),id);
+            }
+            for (status, expected) in [(updates::Status::Checking,312),(updates::Status::New("test".into()),317),(updates::Status::Downloading("test".into()),317),(updates::Status::Current,312)] {
+                UI.with_borrow_mut(|v| v.release=status);
+                render(dc);
+                assert_eq!(hit(750+320*65536),expected);
+                assert_ne!(hit(608+320*65536),312);
             }
             fs::write(format!(".build/about-{theme}.bgra"),std::slice::from_raw_parts(bits as *const u8,906*568*4)).unwrap();
         }
