@@ -1,8 +1,12 @@
-# MiScenes · 0.13 Beta 2
+# MiScenes · 0.13 Beta 3
 
-**0.13 Beta 2 测试版** · 空闲时按任一已绑定遥控器即可切换并执行操作。按住按键或录音期间，其他遥控器不会抢占。两只同时在线时，00A4 收音可能间断。建议语音输入时只让一只保持蓝牙连接。
+**0.13 Beta 3 测试版** · 修复重新配对后找不到遥控器的问题。驱动仍已绑定、蓝牙地址和硬件版本唯一匹配时，MiScenes 可自动识别新的设备路径。
 
-**0.13 Beta 2** · Press a key on either bound remote to switch when idle. Held keys and recordings keep control. With both remotes connected, 00A4 audio may drop out. Keep only one connected for dictation.
+空闲时按任一已绑定遥控器即可切换并执行操作。按住按键或录音期间，其他遥控器不会抢占。两只同时在线时，00A4 收音可能间断。建议语音输入时只让一只保持蓝牙连接。
+
+**0.13 Beta 3** · MiScenes now recovers after re-pairing when the driver is still bound and exactly one device matches the saved Bluetooth address and hardware revision.
+
+Press a key on either bound remote to switch when idle. Held keys and recordings keep control. With both remotes connected, 00A4 audio may drop out. Keep only one connected for dictation.
 
 [历史版本 / All releases](https://github.com/charming11111/MiScenes/releases)
 
@@ -25,10 +29,10 @@ Voice cues play through the default speakers. Keep CABLE Input and CABLE Output 
 
 | 版本 | 适合谁 |
 | --- | --- |
-| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.13-beta.2/MiScenes-Setup-0.13-beta.2-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
-| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.13-beta.2/MiScenes-Single-0.13-beta.2-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
+| [MiScenes Setup](https://github.com/charming11111/MiScenes/releases/download/v0.13-beta.3/MiScenes-Setup-0.13-beta.3-x64.exe) | 推荐。带安装向导、开始菜单、可选桌面快捷方式和卸载入口 |
+| [MiScenes Single](https://github.com/charming11111/MiScenes/releases/download/v0.13-beta.3/MiScenes-Single-0.13-beta.3-x64.exe) | 双击运行，首次自动展开到 %LOCALAPPDATA%\Programs\MiScenes |
 
-只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.13-beta.2)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
+只选其一。两个版本共用配置，应用界面为简体中文。[发布说明与 SHA-256 校验值](https://github.com/charming11111/MiScenes/releases/tag/v0.13-beta.3)。测试版应用未签名。驱动保留原厂签名，不需要关闭 Windows 安全功能。
 
 ![MiScenes 深色界面，添加场景菜单](docs/add-menu.png)
 
@@ -57,7 +61,7 @@ MiScenes maps the 12 buttons of a compatible Xiaomi Bluetooth voice remote to Wi
 
 **Compatibility first.** Only the unit identified at the top has been tested. In Device Manager, open the Bluetooth HID device, choose Properties → Details → Device instance path, and compare the VID, PID and revision. A matching name or case does not guarantee compatibility. Other firmware versions and ARM64 are untested.
 
-1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.13-beta.2/MiScenes-Setup-0.13-beta.2-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.13-beta.2/MiScenes-Single-0.13-beta.2-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
+1. Choose the [installer](https://github.com/charming11111/MiScenes/releases/download/v0.13-beta.3/MiScenes-Setup-0.13-beta.3-x64.exe) or [self-extracting EXE](https://github.com/charming11111/MiScenes/releases/download/v0.13-beta.3/MiScenes-Single-0.13-beta.3-x64.exe). Both use the same per-user folder. Windows 11 x64, BLE and .NET Framework 4.8 are recommended. The app is unsigned.
 2. Pair in Windows Bluetooth settings, wake the remote and confirm the matching device in MiScenes. Allow the original Quarbor installer to bind only that remote. Driver installation may require administrator approval.
 3. For push-to-talk, install [VB-CABLE](https://vb-audio.com/Cable/) separately. Button mapping works without it. The included mSBC decoder needs no FFmpeg. Hold the microphone button in Codex, release to stop, then check the transcript before tapping to send.
 4. Select a remote button, choose single, double or long press, then click 录制映射. Record one keyboard shortcut, mouse button or scroll direction in the capture area. Preview before saving. Use 启动应用 to pick an installed or running app or type an EXE path. Choose 组合操作 to chain actions, reuse the previous desktop app, reorder or disable steps, and test individual steps or the entire sequence. Global bindings override the same gesture across scenes. Tests perform real actions. Only import trusted configurations.

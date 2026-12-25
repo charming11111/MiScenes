@@ -23,6 +23,10 @@ partial class BindRemote {
         return n.present && Regex.IsMatch(n.instanceId??"", @"^BTHLEDEVICE\\\{00001812-0000-1000-8000-00805F9B34FB\}_DEV_VID&012717_PID&32B8_REV&(?:0004|00A4)_[0-9A-F]{12}\\[A-F0-9&]+$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     }
     static string selected;
+    static bool SameRemote(string a,string b){
+        return Match(new Node{present=true,instanceId=a})&&Match(new Node{present=true,instanceId=b})
+            &&String.Equals(a.Substring(0,a.LastIndexOf('\\')),b.Substring(0,b.LastIndexOf('\\')),StringComparison.OrdinalIgnoreCase);
+    }
     static Node Select(Node[] nodes){
         if(nodes.Length==0)throw new Exception("没有在线的匹配设备。请唤醒 2717:32B8 Rev 0004 或 00A4。");
         if(selected!=null)return nodes.Single(x=>String.Equals(x.instanceId,selected,StringComparison.OrdinalIgnoreCase));
@@ -30,7 +34,7 @@ partial class BindRemote {
         if(check){
             var path=Path.Combine(root,"App","remote.json");
             string id=json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(File.ReadAllText(path))["InstanceId"];
-            return nodes.Single(x=>String.Equals(x.instanceId,id,StringComparison.OrdinalIgnoreCase));
+            return nodes.Single(x=>SameRemote(x.instanceId,id));
         }
         using(var box=new Form{Text="MiScenes · 选择已验证型号",Width=485,Height=255,StartPosition=FormStartPosition.CenterScreen}){
             var list=new ListBox{Left=16,Top=16,Width=435,Height=140};
@@ -62,7 +66,14 @@ partial class BindRemote {
             var d=Find();
             if(check){
                 if(!d.bound||!File.Exists(path))return 2;
-                return String.Equals(d.instanceId,json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(File.ReadAllText(path))["InstanceId"],StringComparison.OrdinalIgnoreCase)?0:2;
+                var data=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(File.ReadAllText(path));
+                string old=data["InstanceId"] as string;
+                if(!SameRemote(old,d.instanceId))return 2;
+                if(!String.Equals(old,d.instanceId,StringComparison.OrdinalIgnoreCase)){
+                    data["InstanceId"]=d.instanceId;
+                    Save(path,json.Serialize(data));
+                }
+                return 0;
             }
             if(Process.GetProcessesByName("MiScenes").Length>0)throw new Exception("请先右键托盘图标，退出 MiScenes。");
             if(!File.Exists(Path.Combine(root,"App","MiScenes.exe")))throw new Exception("请完整解压安装包。");

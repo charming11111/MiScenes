@@ -170,14 +170,44 @@ pub fn key(b: &[u8]) -> Option<u16> {
 #[path = "remote_audio.rs"]
 pub mod remote_audio;
 
+fn same_remote(a:&str,b:&str)->bool{
+    supported(a)&&supported(b)&&a.rsplit_once('\\').unwrap().0.eq_ignore_ascii_case(b.rsplit_once('\\').unwrap().0)
+}
+fn resolve(id:&str, present:&[String])->String{
+    let mut matches=present.iter().filter(|s|same_remote(id,s));
+    match (matches.next(),matches.next()){
+        (Some(new),None)=>new.clone(),
+        _=>id.to_owned()
+    }
+}
+#[test]
+fn pairing_instance_change(){
+    let old=format!("{}0123456789AB\\8&ABC&0&001F",DEVICES[1].prefix.unwrap());
+    let new=old.replace("&0&","&1&");
+    assert_eq!(resolve(&old,&[new.clone()]),new);
+    for other in [new.replace("89AB","89AC"),new.replace("00A4","0004"),"bad".to_string()]{
+        assert_eq!(resolve(&old,&[other]),old);
+    }
+    assert_eq!(resolve(&old,&[new.clone(),new.replace("&1&","&2&")]),old);
+}
 pub fn bindings(path:&std::path::Path)->Vec<String>{
-    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
+
     let Some(first)=std::fs::read(path).ok()
         .and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
         .and_then(|v|Some(v["InstanceId"].as_str()?.to_ascii_uppercase()))
         .filter(|s|supported(s)) else{return vec![]};
-    let mut ids=vec![first];
+    let present=present_ids();
+    let mut ids=vec![resolve(&first,&present)];
     if path.with_file_name("fixed-remote.flag").exists(){return ids}
+    for id in present{
+        if !ids.iter().any(|v|same_remote(v,&id)){ids.push(id);}
+    }
+    ids
+}
+pub(super) fn current_id(id:&str)->String{resolve(id,&present_ids())}
+fn present_ids()->Vec<String>{
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
+    let mut ids=Vec::new();
     let filter:Vec<u16>="BTHLEDEVICE\0".encode_utf16().collect();
     let mut buf=vec![0u16;131072];
     unsafe{
@@ -296,10 +326,11 @@ fn short_connections_preserve_backoff() {
     }
 }
 
-pub fn listen(id:String, slot:usize, signal:std::sync::Arc<std::sync::atomic::AtomicUsize>, mut emit: impl FnMut(usize, isize) -> bool) {
+pub fn listen(mut id:String, slot:usize, signal:std::sync::Arc<std::sync::atomic::AtomicUsize>, mut emit: impl FnMut(usize, isize) -> bool) {
     let mut waiting = false;
     let mut retry = 0usize;
     loop {
+        if waiting {id=resolve(&id,&present_ids());}
         if let Ok(mut f) = open_device(&id) {
             if !emit(0, 1) {
                 return;

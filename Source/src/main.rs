@@ -2932,6 +2932,9 @@ fn main() {
                         let switched=slot!=app.remote_slot;
                         if msg.wParam==0 {
                             link.status(event);
+                            if event==1 {
+                                app.remote_ids[slot]=quarbor::current_id(&app.remote_ids[slot]);
+                            }
                             if switched{continue}
                         }else{
                             if !quarbor::CODES.contains(&(msg.wParam as u16)){continue}
