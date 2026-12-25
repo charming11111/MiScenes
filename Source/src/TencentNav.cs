@@ -237,6 +237,55 @@ partial class MiVoice {
             }
             foreach(var item in list)rows.Add(new List<Rectangle>{item});
         }
+        readonly HashSet<Rectangle> weekdays=new HashSet<Rectangle>();
+        bool Week(){return row>=0&&row<rows.Count&&weekdays.Contains(rows[row][0]);}
+        void WeekRows(){
+            // Find a four-character heading followed by seven evenly spaced two-character labels.
+            int left=D(156),right=Math.Min(width-1,D(820));
+            for(int y=D(54);y+D(28)<height;y+=Math.Max(2,D(3))){
+                int first=left;
+                while(first<D(260)&&G(first,y)<115)first++;
+                if(first>=D(260))continue;
+                int j=first+D(110);
+                while(j<right&&j<first+D(155)&&G(j,y)<110)j++;
+                if(j>=right||j>=first+D(155))continue;
+                int top=y,bottom=y;
+                for(int dir=-1;dir<=1;dir+=2){
+                    for(int v=y+dir;v>1&&v<height-1&&Math.Abs(v-y)<=D(26);v+=dir){
+                        bool lit=false;
+                        for(int x=first;x<Math.Min(first+D(470),right);x++)if(G(x,v)>105){lit=true;break;}
+                        if(!lit)break;
+                        if(dir<0)top=v;else bottom=v;
+                    }
+                }
+                if(bottom-top<D(12)||bottom-top>D(25))continue;
+                var runs=new List<Rectangle>();
+                int a=-1,last=-1;
+                for(int x=left;x<=right;x++){
+                    bool lit=false;
+                    if(x<right)for(int v=top;v<=bottom;v++)if(G(x,v)>105){lit=true;break;}
+                    if(lit){if(a<0)a=x;last=x;}
+                    else if(a>=0&&(x-last>D(7)||x==right)){
+                        runs.Add(new Rectangle(a,top,last-a+1,bottom-top+1));a=-1;
+                        if(runs.Count==8)break;
+                    }
+                }
+                if(runs.Count!=8||runs[0].Width<D(64)||runs[0].Width>D(94))continue;
+                int pitch=(runs[7].Left-runs[1].Left)/6;
+                if(pitch<D(51)||pitch>D(69))continue;
+                var line=new List<Rectangle>();
+                for(int i=1;i<=7;i++){
+                    var r=runs[i];
+                    if(r.Width<D(27)||r.Width>D(44)||Math.Abs(r.Left-runs[1].Left-(i-1)*pitch)>D(5)
+                        ||r.Left-runs[i-1].Right<D(12))break;
+                    line.Add(new Rectangle(r.Left+(r.Width-pitch)/2+D(2),top-D(5),pitch-D(4),bottom-top+1+D(10)));
+                }
+                if(line.Count!=7||line.Last().Right>width)continue;
+                rows.RemoveAll(t=>t[0].Top>=top-D(6)&&t[0].Top<=bottom);
+                weekdays.Add(line[0]);rows.Add(line);y=bottom+D(6);
+            }
+            rows.Sort((a,b)=>a[0].Top.CompareTo(b[0].Top));
+        }
         void Categories(){
             int h=D(40),pad=D(6);
             for(int y=D(65);y+1<height-h;y+=Math.Max(2,D(2))){
@@ -268,7 +317,7 @@ partial class MiVoice {
             }
             rows.Sort((a,b)=>a[0].Top.CompareTo(b[0].Top));
         }
-        bool Episodes(){return !player&&!grid&&row>=0&&row<rows.Count&&rows[row].Count>1&&rows[row][0].Width<=D(56);}
+        bool Episodes(){return !Week()&&!player&&!grid&&row>=0&&row<rows.Count&&rows[row].Count>1&&rows[row][0].Width<=D(56);}
         Rectangle Frame(){
             if(!insideRow&&Episodes())return Rectangle.Union(rows[row][0],rows[row].Last());
             return Selected();
@@ -681,7 +730,7 @@ partial class MiVoice {
                     data=scratch!=null&&scratch.Length==size?scratch:new byte[size];
                     scratch=null;Marshal.Copy(bits.Scan0,data,0,data.Length);}finally{b.UnlockBits(bits);}
             }
-            try{channelPage=false;playlist=false;SampleRows();categories.Clear();more.Clear();if(player)PlayerRows();else if(grid)GridRows();else{clockButton=FindHistory();Rail();Results();Cards();if(!searchLayout){FeedRows();Categories();Playlist();}CompleteRows();if(rows.Count==0&&side.Count>0)ChannelIcons();}SampleCovers();}finally{
+            try{channelPage=false;playlist=false;SampleRows();weekdays.Clear();categories.Clear();more.Clear();if(player)PlayerRows();else if(grid)GridRows();else{clockButton=FindHistory();Rail();Results();Cards();if(!searchLayout){FeedRows();Categories();Playlist();}CompleteRows();if(!searchLayout)WeekRows();if(rows.Count==0&&side.Count>0)ChannelIcons();}SampleCovers();}finally{
                 if(data.Length<=24*1024*1024){Array.Clear(data,0,data.Length);scratch=data;}
                 data=null;
             }
@@ -784,9 +833,13 @@ partial class MiVoice {
         }
         void MoveRow(int next){
             var prev=Selected();
-            bool episode=Episodes(),whole=episode&&!insideRow;
+            bool week=Week(),episode=Episodes(),whole=episode&&!insideRow;
             row=next;
-            if(!grid&&episode!=Episodes()){
+            if(week||Week()){
+                int center=prev.Left+prev.Width/2;
+                col=Enumerable.Range(0,rows[row].Count).OrderBy(i=>Math.Abs(rows[row][i].Left+rows[row][i].Width/2-center)).First();
+                insideRow=Week()||col!=0;
+            }else if(!grid&&episode!=Episodes()){
                 int x=prev.Left+prev.Width/2;
                 col=whole||Episodes()?0:Enumerable.Range(0,rows[row].Count)
                     .OrderBy(i=>Math.Abs(rows[row][i].Left+rows[row][i].Width/2-x)).First();
@@ -887,6 +940,7 @@ partial class MiVoice {
                                 }else Close();
                             }
                         }else if(ClickItem()){
+                            if(Week()){dirty=false;age.Restart();Mark();return;}
                             if(channelPage){Close();return;}
                             Remember();Hide();if(!Episodes())AwaitPlayer();
                         }
@@ -911,7 +965,7 @@ partial class MiVoice {
                 else if(k==0&&index==0&&!clockButton.IsEmpty){header=true;}
                 else if(k<2){index=Math.Max(0,Math.Min(side.Count-1,index+(k==0?-1:1)));}
             }else{
-                if(k==2&&!grid&&(!insideRow||col==0)&&side.Count>0){lastRow=row;row=-1;insideRow=false;}
+                if(k==2&&!grid&&!Week()&&(!insideRow||col==0)&&side.Count>0){lastRow=row;row=-1;insideRow=false;}
                 else if(k==3&&Episodes()&&!insideRow){insideRow=true;}
                 else if(k>=2){
                     col=Math.Max(0,Math.Min(rows[row].Count-1,col+(k==2?-1:1)));

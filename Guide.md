@@ -193,9 +193,9 @@ Quarbor 直连时，智能模式会优先使用原有匹配规则。未匹配的
 
 ## 关于与更新 · About and updates
 
-在「设置 → 关于」查看开发者 charming清风（[@charming11111](https://github.com/charming11111)）、项目、许可及反馈入口。自动检查默认开启，每 24 小时最多一次，读取 GitHub 公开发布列表（含测试版）。可关闭或手动检查。发现新版本只提醒，不自动下载或安装。请求不附带场景、设备绑定或语音数据。
+在「设置 → 关于」查看开发者 charming清风（[@charming11111](https://github.com/charming11111)）、项目、许可及反馈入口。自动检查默认开启，每 24 小时最多一次，读取 GitHub 公开发布列表（含测试版）。可关闭或手动检查。发现新版本只提醒。点击「在线升级」可下载并校验 GitHub 安装包。保持程序运行，文件夹打开后退出 MiScenes，再双击安装包，保留原有配置。请求不附带场景、设备绑定或语音数据。
 
-Settings → About shows the developer, project, license and feedback links. Automatic checks query the public GitHub releases list, including pre-releases, at most once every 24 hours by default. You can disable them or check manually. Updates are notification-only. No device bindings, profiles or recordings are sent.
+Settings → About shows the developer, project, license and feedback links. Automatic checks query the public GitHub releases list, including pre-releases, at most once every 24 hours by default. You can disable them or check manually. Choose Online Upgrade to download and verify Setup. Once the folder opens, exit MiScenes and run Setup manually. No device bindings, profiles or recordings are sent.
 
 ## 0.9 Beta 2 使用要点
 

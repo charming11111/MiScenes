@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Networking::WinHttp::*;
 
 pub const REPO: &str = "https://github.com/charming11111/MiScenes";
-pub const VERSION: &str = "0.13 Beta 3";
-pub const TAG: &str = "v0.13-beta.3";
+pub const VERSION: &str = "0.13 Beta 4";
+pub const TAG: &str = "v0.13-beta.4";
 pub const TIMER: usize = 6100;
 pub const READY: u32 = WM_APP + 96;
 
@@ -153,6 +153,9 @@ fn fetch() -> Option<String> {
     })
 }
 fn request(hostname: &str, path: &str) -> Option<Vec<u8>> {
+    request_limit(hostname, path, 2_097_152)
+}
+fn request_limit(hostname: &str, path: &str, limit: usize) -> Option<Vec<u8>> {
     unsafe {
         let session = Handle::new(WinHttpOpen(
             w("MiScenes Windows update check").as_ptr(),
@@ -202,7 +205,7 @@ fn request(hostname: &str, path: &str) -> Option<Vec<u8>> {
             if n == 0 {
                 break;
             }
-            if data.len() + n as usize > 2_097_152 {
+            if data.len() + n as usize > limit {
                 return None;
             }
             data.extend_from_slice(&buf[..n as usize]);
@@ -295,7 +298,11 @@ impl App {
                 .to_string_lossy()
                 .to_string(),
             317 => match &self.updates.status {
-                Status::New(t) => format!("{REPO}/releases/tag/{t}"),
+                Status::New(t) if version(t) > version(TAG) => {
+                    if MessageBoxW(self.h,w("下载并校验 GitHub 安装包？完成后会打开文件夹。请退出 MiScenes，再双击安装包升级，原配置保留。").as_ptr(),w("在线升级").as_ptr(),MB_YESNO)!=IDYES{return;}
+                    download(t.clone());
+                    return;
+                }
                 _ => format!("{REPO}/releases"),
             },
             318 => "https://github.com/charming11111".to_string(),
@@ -315,6 +322,147 @@ impl App {
         }
     }
 }
+#[link(name = "bcrypt")]
+extern "system" {
+    fn BCryptHash(
+        alg: usize,
+        key: *const u8,
+        k: u32,
+        data: *const u8,
+        n: u32,
+        out: *mut u8,
+        len: u32,
+    ) -> i32;
+}
+fn matches_digest(data: &[u8], digest: &str) -> bool {
+    let mut hash = [0u8; 32];
+    // BCRYPT_SHA256_ALG_HANDLE, Windows 10+
+    if unsafe {
+        BCryptHash(
+            0x41,
+            std::ptr::null(),
+            0,
+            data.as_ptr(),
+            data.len() as u32,
+            hash.as_mut_ptr(),
+            32,
+        )
+    } != 0
+    {
+        return false;
+    }
+    format!(
+        "sha256:{}",
+        hash.iter().map(|x| format!("{x:02x}")).collect::<String>()
+    ) == digest
+}
+fn package(tag: &str) -> Option<(String, Vec<u8>)> {
+    version(tag)?;
+    let name = format!("MiScenes-Setup-{}-x64.exe", &tag[1..]);
+    let path = format!("/charming11111/MiScenes/releases/download/{tag}/{name}");
+    let meta: serde_json::Value = serde_json::from_slice(&request(
+        "api.github.com",
+        &format!("/repos/charming11111/MiScenes/releases/tags/{tag}"),
+    )?)
+    .ok()?;
+    if meta["draft"] != false || meta["tag_name"] != tag {
+        return None;
+    }
+    let a = meta["assets"].as_array()?.iter().find(|x| {
+        x["name"] == name && x["browser_download_url"] == format!("https://github.com{path}")
+    })?;
+    let size = a["size"].as_u64()?;
+    let digest = a["digest"].as_str()?;
+    if !(1..=134217728).contains(&size) {
+        return None;
+    }
+    let bytes = request_limit("github.com", &path, size as usize)?;
+    if bytes.len() != size as usize || !matches_digest(&bytes, digest) {
+        return None;
+    }
+    Some((name, bytes))
+}
+fn save_package(tag: &str) -> Option<()> {
+    use std::io::Write;
+    let (name, bytes) = package(tag)?;
+    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("MiScenes")
+        .join("Updates")
+        .join(now().to_string());
+    fs::create_dir_all(&dir).ok()?;
+    let file = dir.join(name);
+    let tmp = dir.join("download.part");
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .ok()?;
+    f.write_all(&bytes).ok()?;
+    drop(f);
+    fs::write(
+        dir.join("download.part:Zone.Identifier"),
+        b"[ZoneTransfer]\r\nZoneId=3\r\n",
+    )
+    .ok()?;
+    fs::rename(tmp, file).ok()?;
+    unsafe {
+        if ShellExecuteW(
+            std::ptr::null_mut(),
+            w("open").as_ptr(),
+            w(&dir.to_string_lossy()).as_ptr(),
+            nil(),
+            nil(),
+            SW_SHOWNORMAL,
+        ) as isize
+            <= 32
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+fn download(tag: String) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let result = save_package(&tag);
+        BUSY.store(false, Ordering::SeqCst);
+        if result.is_none() {
+            unsafe {
+                if MessageBoxW(
+                    std::ptr::null_mut(),
+                    w("下载、校验或保存失败。打开 GitHub 发布页手动下载吗？").as_ptr(),
+                    w("MiScenes").as_ptr(),
+                    MB_YESNO,
+                ) == IDYES
+                {
+                    ShellExecuteW(
+                        std::ptr::null_mut(),
+                        w("open").as_ptr(),
+                        w(&format!("{REPO}/releases/tag/{tag}")).as_ptr(),
+                        nil(),
+                        nil(),
+                        SW_SHOWNORMAL,
+                    );
+                }
+            }
+        }
+    });
+}
+#[test]
+fn digest_test() {
+    let digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert!(matches_digest(b"abc", digest));
+    assert!(!matches_digest(b"abd", digest));
+}
+#[test]
+#[ignore]
+fn live_package() {
+    assert!(package("v0.13-beta.3").is_some());
+}
 #[test]
 fn releases() {
     assert!(version(TAG) > version("v0.1-beta.2"));
@@ -323,8 +471,8 @@ fn releases() {
     assert!(version("v0.10") > version("v0.9.99"));
     assert!(version("v0.8-beta.1/../../").is_none());
     assert!(version("v0.7-beta.2") < version(TAG));
-    let data=br#"[{"tag_name":"v0.13-beta.4","draft":false,"prerelease":true},{"tag_name":"v3.0","draft":true,"prerelease":false},{"tag_name":"v0.1-beta.2","draft":false,"prerelease":true}]"#;
-    assert_eq!(newest(data).as_deref(), Some("v0.13-beta.4"));
+    let data=br#"[{"tag_name":"v0.13-beta.5","draft":false,"prerelease":true},{"tag_name":"v3.0","draft":true,"prerelease":false},{"tag_name":"v0.1-beta.2","draft":false,"prerelease":true}]"#;
+    assert_eq!(newest(data).as_deref(), Some("v0.13-beta.5"));
     assert!(matches!(classify(newest(data)), Status::New(_)));
     assert!(matches!(classify(newest(b"[]")), Status::Failed));
     assert!(matches!(classify(Some(TAG.into())), Status::Current));
@@ -335,4 +483,3 @@ fn releases() {
 fn live_release() {
     println!("GitHub {}", fetch().expect("read release list"));
 }
-
