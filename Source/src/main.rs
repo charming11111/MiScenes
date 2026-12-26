@@ -4,6 +4,8 @@ mod desktop;
 mod center;
 mod input_guard;
 mod field;
+mod messenger;
+
 mod tencent;
 mod playback;
 mod share;
@@ -605,7 +607,7 @@ impl App {
             self.leave_pointer_silently();
         }
         match id {
-            70..=80 | 84..=99 | 300..=329 => self.preference(id),
+            70..=80 | 84..=99 | 300..=331 => self.preference(id),
             44 | 45
                 if !self.pointer.active
                     && self.guard.is_none()
@@ -1284,6 +1286,7 @@ impl App {
         }
         if self.c.system_scene() && fg!=self.h && matches!(a,2..=5|22|0x1209|0x1225|0x1226|0x1479|0x111b|0x1853|0x1332)
             && [16,17,18,91,92].iter().any(|&key|GetAsyncKeyState(key)<0) { self.g[idx]=Default::default();return; }
+        if a==field::CHAT_TOGGLE {self.toggle_reading(fg);return}
         if a==desktop::OPEN {self.launch_desk(fg);return}
         if a==flows::HOME && self.prefs.home_task {
             if self.ctx.exe=="qqlive.exe" && self.ctx.window==fg as usize
@@ -1405,10 +1408,18 @@ impl App {
         let douyin = self.direct && self.c.scenes[self.c.selected].kind == Some(0);
         if matches!(a, 30..=34) {
             if self.direct
-                && !self.author_busy
+                && (!self.author_busy || (a==34 && idx==4 && self.stopping_voice==Some(fg as usize) && self.voice_pipe.is_none()))
                 && matches!(self.ctx.exe.as_str(), "codex.exe" | "chatgpt.exe")
                 && GetForegroundWindow() == fg
             {
+                if a==34 && idx==4 && self.effective(5)==[29,0,28]
+                    && (self.stopping_voice==Some(fg as usize) || self.confirm.is_some_and(|(win,t)|win==fg as usize && t.elapsed().as_secs()<60)) {
+                    let marker=std::env::temp_dir().join(format!("MiScenes-row-{}.txt",fg as usize));
+                    let navigating=std::fs::metadata(marker).and_then(|m|m.modified()).ok()
+                        .and_then(|m|m.elapsed().ok()).is_some_and(|t|t.as_secs()<20);
+                    if !navigating {voice_event("ok_submit",self.panel_voice as u128);self.act(29,5);return;}
+                }
+                if self.author_busy{return}
                 if !matches!(a, 30 | 31) {
                     self.confirm = None;
                 }
@@ -1510,6 +1521,7 @@ impl App {
             };
             let remote_hold = !sending && !deleting && self.remote_allowed();
             let Ok(mut child) = std::process::Command::new(path.with_file_name("MiVoice.exe"))
+                .env("MI_CODEX_WINDOWS",if self.prefs.codex_windows && !sending && !deleting {"1"}else{"0"})
                 .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })
                 .env(
                     "MI_LAUNCH_MS",
@@ -1563,7 +1575,7 @@ impl App {
             std::thread::spawn(move || {
                 let started=Instant::now();
                 let status = child.wait().ok().and_then(|s| s.code()).unwrap_or(6);
-                if !deleting {voice_event(if sending{"submit"}else{"dictation"},status as u128);voice_event("duration_ms",started.elapsed().as_millis());}
+                if deleting {voice_event("erase",status as u128);} else {voice_event(if sending{"submit"}else{"dictation"},status as u128);voice_event("duration_ms",started.elapsed().as_millis());}
                 PostMessageW(
                     win as _,
                     AUTHOR,
@@ -2425,6 +2437,12 @@ fn main() {
                 alert(nil(), &e.to_string());
                 return;
             }
+        }
+        if use_q && !c.messenger_ready {
+            let backup=path.with_extension("before-messenger.json");
+            if path.exists() && !backup.exists() && fs::copy(&path,&backup).is_err(){alert(nil(),"备份失败");return}
+            c.add_messengers();
+            if let Err(e)=c.save(&path){alert(nil(),&e.to_string());return}
         }
         if use_q && !c.tencent_ready {
             let backup=path.with_extension("before-tencent.json");

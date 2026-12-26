@@ -1041,6 +1041,26 @@ impl Canvas {
             v.overview,
         );
         self.action(v, 39, [751, 519, 132, 36], "前台防误触", "@\u{ea18}", false);
+        if v.c.scenes[sel].kind == Some(9) {
+            self.icon([230, 519, 22, 36], "@\u{e720}", 16, BLUE);
+            self.label([256,519,66,36],"语音识别",14,true,INK,true);
+            self.rect([328,516,286,42],13,LINE);
+            self.rect([329,517,284,40],12,duo(0xf3f6fc,0x151d30));
+            for (i,name) in ["Codex 原生","Windows 听写"].iter().enumerate() {
+                let id=330+i;
+                let x=332+i as i32*140;
+                let area=[x,520,138,34];
+                v.hits.push((id,area));
+                if v.prefs.codex_windows == (i==1) {
+                    self.gradient(area,10,0x356cf4,0x714bef);
+                    self.icon([x+9,520,18,34],"@\u{e73e}",13,WHITE);
+                    self.label([x+25,520,109,34],name,14,true,WHITE,true);
+                } else {
+                    if v.hover==id {self.rect(area,10,TINT);}
+                    self.label(area,name,14,true,if v.hover==id {BLUE}else{SOFT},true);
+                }
+            }
+        } else {
         self.icon([230, 520, 22, 35], "@\u{e946}", 16, SOFT);
         self.txt(
             258,
@@ -1055,6 +1075,7 @@ impl Canvas {
             SOFT,
             false,
         );
+        }
         if v.overview {
             self.rect([230, 86, 653, 422], 17, LINE);
             self.rect([231, 87, 651, 420], 16, WHITE);
@@ -1087,7 +1108,16 @@ impl Canvas {
                         && j == 2
                         && matches!(k, 9 | 10)
                         && matches!(actions, [6 | 7 | 20 | 21, 0, 0]);
-                    let t = if k == 11
+                    let chat=matches!(v.c.scenes[v.c.selected].kind,Some(13|14))
+                        && v.c.scenes[v.c.selected].policy[k]==[0;3] && v.c.global[k]==[0;3];
+                    let hint=match (k,j){
+                        (0,0)=>"上一会话 / 上滚",(1,0)=>"下一会话 / 下滚",
+                        (0|1,2)=>"连续切换 / 滚动",(2,0)=>"光标左移",(3,0)=>"阅读 / 光标右移",
+                        (4,0)=>"编辑时发送",(5,0)=>"定位输入框",(5,2)=>"语音输入",
+                        (7,0)=>"删除文字",(7,2)=>"连续删除",(8,0)=>"阅读 / 返回列表",
+                        (8,2) if !v.prefs.disable_desk=>"快捷面板",_=>"",
+                    };
+                    let t = if chat && !hint.is_empty(){hint}else if k == 11
                         && j == 0
                         && v.direct
                         && actions == [0; 3]
@@ -1398,6 +1428,21 @@ fn render_and_check_targets() {
         GdiFlush();
         assert_eq!(hit(480 + 145 * 65536), 200);
         assert_eq!(hit(480 + 475 * 65536), 211);
+        let previous_scene=UI.with_borrow_mut(|v|{
+            let old=(v.c.selected,v.key,v.prefs.codex_windows);
+            v.c.selected=v.c.scenes.iter().position(|s|s.kind==Some(9)).unwrap();
+            v.key=0;
+            old
+        });
+        for overview in [true,false]{
+            UI.with_borrow_mut(|v|{v.overview=overview;v.prefs.codex_windows=overview;});
+            render(dc);
+            assert_eq!(hit(390+535*65536),330);
+            assert_eq!(hit(540+535*65536),331);
+        }
+        UI.with_borrow_mut(|v|{v.c.selected=previous_scene.0;v.key=previous_scene.1;v.prefs.codex_windows=previous_scene.2;v.overview=true;});
+        render(dc);
+        GdiFlush();
         fs::write(
             ".build/overview.bgra",
             std::slice::from_raw_parts(bits as *const u8, 906 * 568 * 4),

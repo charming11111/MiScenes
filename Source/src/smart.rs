@@ -299,6 +299,17 @@ pub unsafe fn foreground(h: HWND) -> Option<Context> {
     Some(ctx)
 }
 impl Config {
+    pub fn add_messengers(&mut self) {
+        self.messenger_ready=true;
+        for (kind,name,exe) in [(13,"微信","weixin.exe"),(14,"企业微信","wxwork.exe")] {
+            if self.scenes.len()>=40 || self.scenes.iter().any(|s|s.kind==Some(kind)||s.name==name||s.apps.iter().any(|a|a==exe)){continue}
+            let mut keys=[[0;3];12];
+            keys[6]=[0,0,26];
+            keys[9]=[6,0,0];
+            keys[10]=[7,0,0];
+            self.scenes.push(Scene{policy:Default::default(),name:name.into(),keys,kind:Some(kind),apps:vec![exe.into()]});
+        }
+    }
     pub fn add_tencent(&mut self) {
         self.tencent_ready=true;
         if self.scenes.len()>=40 || self.scenes.iter().any(|s|s.name=="腾讯视频"||s.apps.iter().any(|a|a=="qqlive.exe")) {return}
@@ -897,4 +908,19 @@ fn migrate_scene_duplicates(){
     c.scenes[0].keys[5]=[8,19,18];
     c.distinct_defaults();
     assert_eq!(c.scenes[0].keys[5],[8,19,18]);
+}
+
+#[test]
+fn messenger_scenes_are_independent(){
+ let mut c=Config::default();
+ c.auto=true;
+ c.add_messengers();
+ let n=c.scenes.len();
+ c.add_messengers();
+ assert!(c.valid() && c.scenes.len()==n);
+ for (exe,kind) in [("weixin.exe",13),("wxwork.exe",14)]{
+    let i=c.target(&Context{exe:exe.into(),..Default::default()}).unwrap();
+    assert_eq!(c.scenes[i].kind,Some(kind));
+    assert!(!c.can_delete(i));
+ }
 }

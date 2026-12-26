@@ -189,7 +189,7 @@ internal sealed class AudioBridge : IDisposable {
     }
     public int Open(bool route=true,bool fixedInput=false){
         try{
-            if(route&&!diagnostic)tones.Prepare();
+            if(route&&!diagnostic&&!fixedInput)tones.Prepare();
             new Thread(Decode){IsBackground=true}.Start();
             var pair=Pair();player.DeviceNumber=Cable(false,pair);
             player.Init(pcm);

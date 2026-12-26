@@ -1,6 +1,6 @@
 [package]
 name="MiScenes"
-version="0.14.0-beta.2"
+version="0.14.0-beta.3"
 edition="2021"
 [dependencies]
 serde={version="1", features=["derive"]}

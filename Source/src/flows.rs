@@ -137,6 +137,9 @@ impl App{
     pub(super) fn effective(&self,k:usize)->[usize;3]{
         if self.guard.is_some(){return safe_keys(k)}
         let keys=self.mapped_keys(k);
+        if k==8 && self.chat_available(k) {
+            return [field::CHAT_TOGGLE,keys[1],keys[2]];
+        }
         if self.c.auto&&self.blocked&&unsafe{GetForegroundWindow()}!=self.h{
             if self.direct && self.c.universal.enabled && self.c.global[k]==[0;3] {
                 if let Some(a)=shell_hold(&self.ctx.exe,k){return a;}

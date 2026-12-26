@@ -9,7 +9,7 @@ using NAudio.CoreAudioApi;
 partial class MiVoice {
     // This separate worker owns the short pre-cue mute. If the recorder exits
     // early its process handle is signalled and the sessions are restored.
-    static int EarlyQuiet(int pid){
+    static int EarlyQuiet(int pid,bool windowsVoice){
         try{
             using(var owner=Process.GetProcessById(pid))
             using(var en=new MMDeviceEnumerator())
@@ -22,23 +22,27 @@ partial class MiVoice {
                 long.TryParse(Environment.GetEnvironmentVariable("MI_LAUNCH_MS"),out launch);
                 long muted=-1;
                 try{
-                    var sessions=device.AudioSessionManager.Sessions;
-                    for(int i=0;i<sessions.Count;i++){
-                        AudioSessionControl session=null;
-                        try{
-                            session=sessions[i];
-                            int app=(int)session.GetProcessID;
-                            if(app<=0||app==pid||(int)session.State!=1||session.SimpleAudioVolume.Mute)continue;
-                            using(var process=Process.GetProcessById(app)){
-                                if(process.ProcessName.Equals("MiVoice",StringComparison.OrdinalIgnoreCase))continue;
-                            }
-                            changed.Add(session);
-                            session=null;
-                            changed[changed.Count-1].SimpleAudioVolume.Mute=true;
-                        }catch{}finally{if(session!=null)session.Dispose();}
-                    }
-                    if(changed.Count==0)return 0;
-                    muted=DateTime.UtcNow.Ticks/10000-62135596800000L-launch;
+                    do {
+                        if(windowsVoice)device.AudioSessionManager.RefreshSessions();
+                        var sessions=device.AudioSessionManager.Sessions;
+                        for(int i=0;i<sessions.Count;i++){
+                            AudioSessionControl session=null;
+                            try{
+                                session=sessions[i];
+                                int app=(int)session.GetProcessID;
+                                if(app<=0||app==pid||(int)session.State!=1||session.SimpleAudioVolume.Mute)continue;
+                                using(var process=Process.GetProcessById(app)){
+                                    if(process.ProcessName.Equals("MiVoice",StringComparison.OrdinalIgnoreCase))continue;
+                                    if(windowsVoice&&process.ProcessName.Equals("TextInputHost",StringComparison.OrdinalIgnoreCase))continue;
+                                }
+                                changed.Add(session);
+                                session=null;
+                                changed[changed.Count-1].SimpleAudioVolume.Mute=true;
+                            }catch{}finally{if(session!=null)session.Dispose();}
+                        }
+                        if(changed.Count>0&&muted<0)muted=DateTime.UtcNow.Ticks/10000-62135596800000L-launch;
+                    }while(windowsVoice&&clock.ElapsedMilliseconds<75000&&!owner.WaitForExit(300));
+                    if(windowsVoice||changed.Count==0)return 0;
                     // Once the master mute takes over, restore per-app levels underneath it.
                     while(clock.ElapsedMilliseconds<7000&&!owner.WaitForExit(20)){
                         if(device.AudioEndpointVolume.Mute)break;
@@ -84,11 +88,28 @@ partial class MiVoice {
         });
         t.SetApartmentState(ApartmentState.STA);t.Start();t.Join();return 0;
     }
+    struct WorkGuiInfo {
+        public int size,flags;
+        public IntPtr active,focus,capture,menu,move,caret;
+        public int left,top,right,bottom;
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool GetGUIThreadInfo(int tid,ref WorkGuiInfo info);
+    static bool WorkCaret(IntPtr h,A edit){
+        if(edit.Current.ClassName!="WeWorkWindow"||edit.Current.ControlType!=ControlType.Window)return true;
+        int pid;
+        int tid=GetWindowThreadProcessId(h,out pid);
+        var info=new WorkGuiInfo();
+        info.size=System.Runtime.InteropServices.Marshal.SizeOf(info);
+        return tid!=0&&edit.Current.ProcessId==pid&&GetGUIThreadInfo(tid,ref info)
+            &&info.active==h&&info.focus==h&&info.caret==h&&(info.flags&1)!=0
+            &&info.bottom>info.top&&info.left>=0&&info.top>=0;
+    }
     static bool SameField(IntPtr h,string id){
         if(GetForegroundWindow()!=h)return false;
         try{
             var e=A.FocusedElement;
-            return e!=null && !e.Current.IsPassword && e.Current.IsEnabled && e.Current.HasKeyboardFocus && RowId(e)==id;
+            return e!=null && !e.Current.IsPassword && e.Current.IsEnabled && e.Current.HasKeyboardFocus && RowId(e)==id && WorkCaret(h,e);
         }catch{return false;}
     }
     static bool CableListening(MMDeviceEnumerator en){
@@ -215,7 +236,7 @@ partial class MiVoice {
         if(qq&&!QQBar(h)){SearchReport("qq search unavailable");return 16;}
         if(qq)SearchReport("qq search focused");
         var edit=A.FocusedElement;
-        if(edit==null||edit.Current.IsPassword||!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h)return 16;
+        if(edit==null||edit.Current.IsPassword||!edit.Current.HasKeyboardFocus||GetForegroundWindow()!=h||!WorkCaret(h,edit))return 16;
         var id=RowId(edit);
         object obj;
         var value=edit.TryGetCurrentPattern(ValuePattern.Pattern,out obj)?(ValuePattern)obj:null;
@@ -232,12 +253,9 @@ partial class MiVoice {
             }else{
                 int rc=stream.Open(true,true);if(rc!=0)return rc;
             }
-            using(var quiet=new QuietPlayback())
             using(var language=new SearchLanguage(h)){
                 if(!SameField(h,id)||released.WaitOne(0)){if(qq)SearchReport("qq focus changed or released");return 16;}
-                // The remote buffer is live. Play the cue while Windows attaches
-                // to the cable instead of serializing the two startup delays.
-                if(!pc)stream.BeforeDictation(true);
+                // Windows plays its own cues. Only background sessions are muted.
                 if(!SameField(h,id)||!Chord(72,false)){if(qq)SearchReport("qq dictation shortcut failed");return 16;}
                 int result=59;
                 try {
@@ -253,13 +271,7 @@ partial class MiVoice {
                         if(!SameField(h,id))return 2;
                         stream.Invoked();
                     }
-                    bool mute=false;
-                    try{
-                        using(var speaker=en.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia)){
-                            mute=speaker.FriendlyName.IndexOf("VB-Audio",StringComparison.OrdinalIgnoreCase)<0;
-                        }
-                    }catch(System.Runtime.InteropServices.COMException){}
-                    quiet.BeginVoice(stream,true,mute);
+                    if(!pc)stream.Play();
                     while(!released.WaitOne(60)){
                         if(clock.ElapsedMilliseconds>60000||!SameField(h,id))return 2;
                     }

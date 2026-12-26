@@ -11,6 +11,7 @@ enum Kind {
     Terminal,
     Tencent,
     OpenPrompt,
+    Messenger,
 }
 fn terminal(exe: &str) -> bool {
     matches!(
@@ -119,6 +120,31 @@ struct Probe {
     same: bool,
     answer: mpsc::Sender<Option<Kind>>,
 }
+// WXWork exposes its whole custom chat surface as one UIA Window.
+// Only accept a real insertion caret owned by the focused main window.
+unsafe fn work_caret(h: HWND) -> bool {
+    let tid=GetWindowThreadProcessId(h,nil());
+    let mut info:GUITHREADINFO=zeroed();
+    info.cbSize=size_of::<GUITHREADINFO>() as u32;
+    tid!=0 && GetGUIThreadInfo(tid,&mut info)!=0 && info.hwndActive==h
+        && info.hwndFocus==h && info.hwndCaret==h && info.flags & GUI_CARETBLINKING!=0
+        && info.rcCaret.bottom>info.rcCaret.top && info.rcCaret.left>=0 && info.rcCaret.top>=0
+}
+unsafe fn weixin_input(h: HWND) -> bool {
+    let mut title=[0u16;32];
+    let n=GetWindowTextW(h,title.as_mut_ptr(),32).max(0) as usize;
+    if !matches!(String::from_utf16_lossy(&title[..n]).as_str(),"微信"|"Weixin"|"WeChat"){return false}
+    let mut cursor:CURSORINFO=zeroed();
+    cursor.cbSize=size_of::<CURSORINFO>() as u32;
+    let mut bounds=zeroed();
+    if GetCursorInfo(&mut cursor)==0 || GetClientRect(h,&mut bounds)==0{return false}
+    let mut point=cursor.ptScreenPos;
+    let beam=cursor.hCursor==LoadCursorW(nil(),IDC_IBEAM);
+    let inside=GetAncestor(WindowFromPoint(point),GA_ROOT)==h
+        && ScreenToClient(h,&mut point)!=0 && point.y>bounds.bottom/2 && point.x>bounds.right/6;
+    // Pointer shape is a fallback for the custom Qt chat surface only.
+    beam && inside
+}
 unsafe fn inspect(
     ui: &IUIAutomation,
     p: &Probe,
@@ -142,7 +168,14 @@ unsafe fn inspect(
         .to_lowercase();
     let class = e.CurrentClassName().ok()?.to_string().to_lowercase();
     let id = e.CurrentAutomationId().ok()?.to_string().to_lowercase();
+    let work = p.exe=="wxwork.exe" && kind==UIA_WindowControlTypeId
+        && class=="weworkwindow" && e.CurrentNativeWindowHandle().ok()?.0 as usize==p.h
+        && work_caret(p.h as HWND);
+    let qt=p.exe=="weixin.exe" && kind==UIA_WindowControlTypeId
+        && class.starts_with("qt") && class.ends_with("qwindowicon")
+        && e.CurrentNativeWindowHandle().ok()?.0 as usize==p.h && weixin_input(p.h as HWND);
     if kind != UIA_EditControlTypeId
+        && !work && !qt
         && !matches!(role.as_str(), "textbox" | "searchbox")
         && !(kind == UIA_DocumentControlTypeId
             && matches!(
@@ -197,7 +230,10 @@ unsafe fn inspect(
     {
         return None;
     }
-    let result = if browser && !doc {
+    let result = if work || qt || (p.exe=="weixin.exe" && class=="mmui::chatinputfield" && kind==UIA_EditControlTypeId) {
+        // A shared window runtime ID cannot establish that the draft is unchanged.
+        Kind::Messenger
+    } else if browser && !doc {
         if !address_bar(&class,&id,&name) {return None;}
         Kind::Search
     } else if p.exe == "opencode-desktop.exe" && id == "prompt" && kind == UIA_EditControlTypeId {
@@ -259,6 +295,8 @@ fn probe(h: usize, exe: &str, remember: bool, same: bool) -> Option<Kind> {
 }
 #[derive(Default)]
 pub(super) struct State {
+    chat_reading: bool,
+    chat_hold: Option<(usize,Instant,Instant)>,
     pub(super) qq: super::tencent::Nav,
     open_pipe: Option<std::process::ChildStdin>,
     browser_ok: bool,
@@ -276,8 +314,89 @@ pub(super) struct State {
     pub pending: bool,
     pub running: bool,
 }
+#[derive(Debug,PartialEq)]
+enum ChatAction { Switch, Scroll, Read, Leave, Pass }
+pub(super) const CHAT_TOGGLE:usize=0x3015;
+fn chat_action(k:usize,editing:bool,reading:bool)->ChatAction{
+    if k==8{return if reading {ChatAction::Leave}else{ChatAction::Read}}
+    if editing {return ChatAction::Pass}
+    match k {
+        0|1 if reading=>ChatAction::Scroll,
+        0|1=>ChatAction::Switch,
+        3=>ChatAction::Read,
+
+        _=>ChatAction::Pass,
+    }
+}
+#[test]
+fn chat_navigation(){
+    for k in (0..12).filter(|&k| k!=8) {
+        assert_eq!(chat_action(k,true,false),ChatAction::Pass);
+        assert_eq!(chat_action(k,true,true),ChatAction::Pass);
+    }
+    for k in [0,1]{
+        assert_eq!(chat_action(k,false,false),ChatAction::Switch);
+        assert_eq!(chat_action(k,false,true),ChatAction::Scroll);
+    }
+    assert_eq!(chat_action(2,false,false),ChatAction::Pass);
+    assert_eq!(chat_action(8,false,false),ChatAction::Read);
+    assert_eq!(chat_action(8,true,false),ChatAction::Read);
+    assert_eq!(chat_action(3,false,false),ChatAction::Read);
+    assert_eq!(chat_action(8,false,true),ChatAction::Leave);
+    assert_eq!(chat_action(7,false,true),ChatAction::Pass);
+}
 impl App {
+    pub(super) unsafe fn toggle_reading(&mut self,h:HWND){
+        if !self.chat_available(8) || self.ctx.window!=h as usize || !messenger::main_window(h)
+            || self.field.running || self.field.pending || self.author_busy {return}
+        self.field.chat_hold=None;
+        self.field.repeat=None;
+        self.field.chat_reading=chat_action(8,self.field.active,self.field.chat_reading)==ChatAction::Read;
+        self.restore_cursor();
+        self.operation_notice(if self.field.chat_reading{"消息阅读 · 上下滚动 · 菜单返回"}
+            else if self.field.active{"已返回文字编辑"}else{"会话列表 · 上下切换"});
+    }
+    pub(super) fn chat_available(&self,k:usize)->bool{
+        self.direct && self.guard.is_none() && matches!(self.ctx.exe.as_str(),"weixin.exe"|"wxwork.exe")
+            && !self.c.universal.restricted(&self.ctx.exe) && self.c.global[k]==[0;3]
+            && self.c.scenes[self.c.selected].policy[k]==[0;3]
+    }
+    unsafe fn chat_move(&mut self,h:HWND,k:usize)->bool{
+        if k>=2 || !modifiers_up() || !messenger::main_window(h) || self.ctx.window!=h as usize{return false}
+        match chat_action(k,false,self.field.chat_reading){
+            ChatAction::Scroll=>self.target_wheel(h,20+k,true),
+            ChatAction::Switch=>{
+                if self.ctx.exe=="weixin.exe" && messenger::adjacent(h,k){return true}
+                send_keys(if k==0{&[17,38]}else{&[17,40]},h)
+            },
+            _=>false,
+        }
+    }
     pub(super) unsafe fn field_edge(&mut self, k: usize, down: bool, h: usize) -> bool {
+        if self.field.chat_hold.is_some_and(|v| if down {v.0!=k} else {v.0==k}) {
+            self.field.chat_hold=None;
+            if down {self.restore_cursor()} else {return true}
+        }
+        let drafting=self.field.active && self.field.target==h && self.field.kind==Some(Kind::Messenger);
+        if down && (k==5 || (drafting && matches!(k,2|3|4|7))){self.field.chat_reading=false;}
+        let action=chat_action(k,drafting && !self.field.chat_reading,self.field.chat_reading);
+        if down && k!=8 && action!=ChatAction::Pass && self.ctx.window==h && self.chat_available(k)
+            && !self.author_busy && !self.field.pending && !self.field.running && !self.test
+            && self.desk.is_none() && !self.pointer.active && messenger::main_window(h as HWND) {
+            self.g[k]=Default::default();
+            self.field.repeat=None;
+            if action==ChatAction::Read{
+                self.field.chat_reading=true;
+                self.operation_notice("消息阅读 · 短按菜单返回列表");
+                return true
+            }
+            if self.field.chat_hold.is_none() && self.chat_move(h as HWND,k){
+                let now=Instant::now();
+                self.field.chat_hold=Some((k,now,now+std::time::Duration::from_millis(290)));
+                SetTimer(self.h,PULSE,25,None);
+            }
+            return true
+        }
         if !down && k==4 && std::mem::take(&mut self.field.browser_ok) {return true;}
         if !down && self.field.note_press == Some(k) {
             self.field.note_press = None;
@@ -366,6 +485,28 @@ impl App {
         {
             return false;
         }
+        if matches!(k,0..=4|7) && matches!(exe,"weixin.exe"|"wxwork.exe") {
+            self.g[k]=Default::default();
+            if !down {return true}
+            if self.field.running || self.field.pending || self.author_busy || !modifiers_up(){return true}
+            let focused=probe(h,exe,true,false)==Some(Kind::Messenger);
+
+            if k==4 {
+                let sent=focused && modifiers_up() && send_keys(&[13],h as HWND);
+                voice_event("messenger_enter",sent as u128);
+                if sent {self.field.active=false;self.field.ready=false;self.field.repeat=None;}
+                return true;
+            }
+            if !focused {return matches!(k,2|3|7)}
+            if modifiers_up() && send_keys(&[edit_vk(k)],h as HWND) {
+                let now=Instant::now();
+                self.field.target=h;
+                self.field.kind=Some(Kind::Messenger);
+                self.field.repeat=Some((k,now,now+std::time::Duration::from_millis(340)));
+                SetTimer(self.h,PULSE,25,None);
+            }
+            return true;
+        }
         if k == 4 {
             if !browser_app(exe) || self.field.target != h || !self.field.active {
                 return false;
@@ -387,7 +528,7 @@ impl App {
                 return true;
             }
             self.field.pending = false;
-            if self.field.kind == Some(Kind::Tencent) {
+            if matches!(self.field.kind, Some(Kind::Tencent|Kind::Messenger)) {
                 return true;
             }
             if !self.field.active || self.field.target != h {
@@ -437,6 +578,32 @@ impl App {
                 self.field.repeat = Some((k, now, now + std::time::Duration::from_millis(320)));
                 SetTimer(self.h, PULSE, 25, None);
             }
+            return true;
+        }
+        if matches!(exe,"weixin.exe"|"wxwork.exe") && messenger::main_window(h as HWND) {
+            self.g[5]=Default::default();
+            if self.author_busy || !modifiers_up() || self.field.pending {return true}
+            let start=Instant::now();
+            self.restore_cursor();
+            let exe=self.ctx.exe.as_str();
+            self.field.repeat=None;
+            self.field.ready=false;
+            let already=probe(h,exe,true,false)==Some(Kind::Messenger)
+                && (exe=="wxwork.exe" || self.field.active && self.field.target==h);
+            if !already && (!messenger::focus_input(h as HWND) || probe(h,exe,true,false)!=Some(Kind::Messenger)){
+                self.field.active=false;
+                self.field.tap=None;
+                voice_event("chat_focus_failed",start.elapsed().as_millis());
+                self.operation_notice("未找到聊天输入框 · 请点击输入区");
+                return true
+            }
+            self.field.target=h;
+            self.field.kind=Some(Kind::Messenger);
+            self.field.active=true;
+            self.field.tap=Some(start);
+            self.field.pending=true;
+            voice_event("chat_focus",start.elapsed().as_millis());
+            SetTimer(self.h,PULSE,25,None);
             return true;
         }
         let same = self.qq_editing(h)
@@ -542,6 +709,22 @@ impl App {
     pub(super) unsafe fn field_tick(&mut self) {
         let h = GetForegroundWindow() as usize;
         self.tencent_tick(h);
+        if let Some((k,start,next))=self.field.chat_hold {
+            if self.paused||self.pointer.active||self.desk.is_some()||self.author_busy||self.test||self.learn.is_some()
+                ||!self.chat_available(k)||self.ctx.window!=h||!self.pressed.contains(&self.c.codes[k])
+                ||start.elapsed().as_secs()>=12||GetAsyncKeyState(1)<0{
+                self.field.chat_hold=None;
+            }else if Instant::now()>=next{
+                let delay=if self.field.chat_reading{85}else if start.elapsed().as_millis()<800{130}else{100};
+                self.field.chat_hold=self.chat_move(h as HWND,k).then(||(k,start,Instant::now()+std::time::Duration::from_millis(delay)));
+            }
+        }
+        if self.field.active && !self.field.running && self.field.kind==Some(Kind::Messenger)
+            && (GetAsyncKeyState(1)<0 || GetAsyncKeyState(2)<0
+                || (self.ctx.exe=="wxwork.exe" && !work_caret(h as HWND))) {
+            self.field.active=false;
+            self.field.repeat=None;
+        }
         if let Some((origin,k,start,next))=self.field.open_repeat {
             if h!=origin || !self.open_code(h) || !self.pressed.contains(&self.c.codes[k])
                 || self.paused || self.test || self.guard.is_some() || self.pointer.active
@@ -686,6 +869,8 @@ impl App {
         self.field.draft_launch = None;
     }
     pub(super) fn field_on_switch(&mut self) {
+        self.field.chat_reading=false;
+        self.field.chat_hold=None;
         self.field.open_pipe = None;
         self.field.open_repeat = None;
         self.field.qq = Default::default();
@@ -706,7 +891,7 @@ impl App {
         matches!(self.field.kind, Some(Kind::Chat | Kind::Search))
     }
     pub(super) fn field_busy(&self) -> bool {
-        self.field.qq.busy() || self.field.open_repeat.is_some()
+        self.field.chat_hold.is_some() || self.field.qq.busy() || self.field.open_repeat.is_some()
             || self.field.note_repeat.is_some()
             || self.field.draft_launch.is_some()
             || self.field.pending

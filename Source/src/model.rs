@@ -89,6 +89,8 @@ pub struct Config {
     #[serde(default)]
     pub tencent_ready: bool,
     #[serde(default)]
+    pub messenger_ready: bool,
+    #[serde(default)]
     pub calibrated: bool,
     #[serde(default)]
     pub fullscreen_added: bool,
@@ -168,6 +170,7 @@ impl Default for Config {
             uniform: false,
             smart_ready: false,
             tencent_ready: false,
+            messenger_ready: false,
             calibrated: false,
             selected: 0,
             universal:Default::default(),global:Default::default(),flows:Default::default(),

@@ -36,6 +36,7 @@ pub struct Prefs {
     pub quiet_mode:bool,
     pub quiet_voice:bool,
     pub voice_codex:bool,
+    pub codex_windows:bool,
     pub disable_updates: bool,
 }
 fn default_theme() -> usize {
@@ -143,7 +144,7 @@ impl App {
             view::update(self);
             return;
         }
-        if !self.settings && id != 306 && id != 307 {
+        if !self.settings && id != 306 && id != 307 && !matches!(id,330|331) {
             return;
         }
         if id == 308 || id == 310 {
@@ -215,6 +216,7 @@ impl App {
                     _ => (true,false),
                 };
             },
+            330|331=>next.codex_windows=id==331,
             328=>next.no_field_voice=!next.no_field_voice,
             321=>next.voice_codex=!next.voice_codex,
             311 => next.disable_updates = !next.disable_updates,
@@ -256,6 +258,8 @@ fn prefs_roundtrip() {
     let p = std::env::temp_dir().join(format!("miprefs-{}.json", std::process::id()));
     let mut v = Prefs::default();
     assert!(!v.tray && !v.exit && !v.hide_osd);
+    assert!(!serde_json::from_str::<Prefs>("{}").unwrap().codex_windows);
+    v.codex_windows=true;
     v.tray = true;
     v.duration = 2;
     v.speed = 2;

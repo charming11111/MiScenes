@@ -543,6 +543,32 @@ partial class MiVoice {
         if(!stop&&(GetForegroundWindow()!=h||(!playBuffered&&released.WaitOne(0))))return false;
         ((InvokePattern)action).Invoke();return true;
     }
+    static string DraftText(A edit){
+        object obj;
+        if(edit.TryGetCurrentPattern(TextPattern.Pattern,out obj))return ((TextPattern)obj).DocumentRange.GetText(-1);
+        if(edit.TryGetCurrentPattern(ValuePattern.Pattern,out obj))return ((ValuePattern)obj).Current.Value;
+        return null;
+    }
+    static int WindowsCodex(IntPtr h,bool remote){
+        if(GetForegroundWindow()!=h)return 2;
+        var root=A.FromHandle(h);
+        A send;
+        var edit=Editor(root,Find(root,false,out send));
+        if(edit==null||edit.Current.IsPassword||!edit.Current.IsEnabled||GetForegroundWindow()!=h)return 16;
+        bool panel=popup;
+        var conversation=Conversation(root);
+        var id=RowId(edit);
+        if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(45);}
+        if(!SameField(h,id))return 16;
+        var before=DraftText(edit);
+        int result=FieldVoice(h,!remote);
+        if(result!=59&&result!=14)return result;
+        if(before==null||!SameField(h,id)||Conversation(root)!=conversation)return 55;
+        var after=DraftText(edit);
+        if(String.IsNullOrWhiteSpace(after)||after==before)return 55;
+        System.IO.File.WriteAllLines(VoicePath(h),new[]{conversation,id});
+        return panel?10:0;
+    }
     static string VoicePath(IntPtr h){return System.IO.Path.Combine(System.IO.Path.GetTempPath(),"MiScenes-voice-"+h+".txt");}
     static bool Collapsed(A root){
         var cond=new AndCondition(new PropertyCondition(A.ControlTypeProperty,ControlType.Button),
@@ -686,12 +712,25 @@ partial class MiVoice {
         if(current!=expected)return 4;
         var prior=System.IO.File.ReadAllLines(VoicePath(h));
         if(prior.Length!=2||prior[0]!=expected)return 4;
-        var editor=Editor(root,mic);
         if(prior[1]=="")return 13;
+        var editor=A.FocusedElement;
+        if(editor==null||editor.Current.ControlType!=ControlType.Edit||RowId(editor)!=prior[1]
+            ||editor.Current.IsOffscreen||editor.Current.IsPassword||!editor.Current.IsEnabled)
+            editor=Editor(root,mic);
         if(editor==null)return 12;
         if(RowId(editor)!=prior[1])return 14;
         if(timer.ElapsedMilliseconds>=5000||!send.Current.IsEnabled||!Submit(send.Current.Name,popup)||GetForegroundWindow()!=h)return 8;
-        ((InvokePattern)action).Invoke();return 0;
+        // Question cards have their own Next/Send actions. Never dispatch both.
+        if(popup){((InvokePattern)action).Invoke();return 0;}
+        if(editor.Current.IsPassword||!editor.Current.IsEnabled||editor.Current.IsOffscreen)return 12;
+        if(!editor.Current.HasKeyboardFocus){
+            editor.SetFocus();
+            Thread.Sleep(40);
+        }
+        foreach(int key in new[]{13,16,17,18,91,92})if(GetAsyncKeyState(key)<0)return 4;
+        if(Conversation(root)!=expected||!send.Current.IsEnabled||!Submit(send.Current.Name,false)
+            ||!editor.Current.HasKeyboardFocus||RowId(A.FocusedElement)!=prior[1]||GetForegroundWindow()!=h)return 4;
+        return SendInput(2,new[]{new KeyInput{type=1,key=13},new KeyInput{type=1,key=13,flags=2}},40)==2?0:6;
     }
     [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Devices{void EnumAudioEndpoints();void GetDefaultAudioEndpoint(int flow,int role,out Device d);}
@@ -747,6 +786,7 @@ partial class MiVoice {
     static ManualResetEvent released=new ManualResetEvent(false);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     static int Main(string[] args){
+        bool windowsCodex=args.Length==2&&(args[1]=="--remote"||args[1]=="--hold")&&Environment.GetEnvironmentVariable("MI_CODEX_WINDOWS")=="1";
         if(args.Length==1&&args[0]=="--environment"){
             int code=0;
             try{using(var d=new MiSbc()){} }catch{code=4;}
@@ -771,14 +811,14 @@ partial class MiVoice {
             SetThreadDpiAwarenessContext(new IntPtr(-4));
             try{return TencentNav.Run(new IntPtr(long.Parse(args[1])),args[0]=="--qq-layout");}catch{return 16;}
         }
-        if(args.Length==2&&args[0]=="--early-quiet")return EarlyQuiet(int.Parse(args[1]));
+        if(args.Length==2&&(args[0]=="--early-quiet"||args[0]=="--field-quiet"))return EarlyQuiet(int.Parse(args[1]),args[0]=="--field-quiet");
         if(args.Length==2&&(args[1]=="--remote"||args[1]=="--hold"||args[1]=="--field"||
             args[1]=="--field-pc"||args[1]=="--search-voice")){
             long target;
             if(long.TryParse(args[0],out target)&&GetForegroundWindow()==new IntPtr(target)&&!KeepSound()){
                 try{
                     using(var self=Process.GetCurrentProcess())
-                    using(var worker=Process.Start(new ProcessStartInfo(self.MainModule.FileName,"--early-quiet "+self.Id){
+                    using(var worker=Process.Start(new ProcessStartInfo(self.MainModule.FileName,(windowsCodex||args[1].StartsWith("--field")||args[1]=="--search-voice"?"--field-quiet ":"--early-quiet ")+self.Id){
                         UseShellExecute=false,CreateNoWindow=true
                     })){}
                 }catch{} // Standard endpoint mute remains available.
@@ -939,9 +979,7 @@ partial class MiVoice {
             if(expected.Length==0)return 13;
             while(timer.ElapsedMilliseconds<5000){
                 if(GetForegroundWindow()!=h)return 2;
-                var current=Conversation(root);
-                if(current.Length!=0&&current!=expected)return 4;
-                int result=current.Length==0?11:Confirm(root,h,expected,timer);
+                int result=Confirm(root,h,expected,timer);
                 if(result!=8&&result!=11&&result!=12)return result;
                 if(result!=8&&timer.ElapsedMilliseconds>=950)return result;
                 Thread.Sleep(115);
@@ -950,6 +988,7 @@ partial class MiVoice {
             bool remote=args[1]=="--remote";
             if(!remote&&args[1]!="--hold")return 2;
             if(remote&&!MicApps.Allows(exe+".exe"))return 2;
+            if(Environment.GetEnvironmentVariable("MI_CODEX_WINDOWS")=="1")return WindowsCodex(h,remote);
             using(var bridge=remote?new AudioBridge(released):null){
             bool keyup=false;
             if(remote){
