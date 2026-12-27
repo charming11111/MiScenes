@@ -35,7 +35,7 @@ fn merge(c:&Config,mut src:Config)->Result<Config,String>{
     if !out.valid(){return Err("场景校验未通过".into())}
     Ok(out)
 }
-unsafe fn menu(h:HWND,items:&[String])->usize{
+pub(super) unsafe fn menu(h:HWND,items:&[String])->usize{
     let m=CreatePopupMenu();if m.is_null(){return 0}
     for (i,item) in items.iter().enumerate(){AppendMenuW(m,MF_STRING,i+1,w(&item.replace('&',"&&")).as_ptr());}
     let mut pt:POINT=zeroed();GetCursorPos(&mut pt);

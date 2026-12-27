@@ -1,4 +1,16 @@
-# MiScenes · 0.14 Beta 5
+# MiScenes · Windows 和 macOS
+
+**Windows** · [0.14 Beta 5 发布版](https://github.com/charming11111/MiScenes/releases/tag/v0.14-beta.5) · 当前主分支另含新版主界面和浮窗。可在「设置 → 常规 → 操作提示」调整位置、字号和透明度。已发布的 Beta 5 安装包不含本次界面更新。
+
+**macOS 0.4.3 测试版** · [Apple Silicon](macOS/packages/0.4.3/MiScenes-arm64.zip) · [Intel](macOS/packages/0.4.3/MiScenes-x86_64.zip) · [SHA-256](macOS/packages/0.4.3/SHA256SUMS) · [使用与构建说明](macOS/README.md)
+
+支持 macOS 13 及以上。两个包均为临时签名，未经 Apple 公证。Intel 已运行测试，Apple Silicon 尚未实机验证。Codex 侧栏上下选择已复测，正文滚动的实际位移仍待确认。00A4 遥控器内置麦克风尚未接通，可使用 Mac 麦克风。文档提到的本地硬件测试记录未随源码上传。
+
+| Windows 开发版 | macOS 测试版 |
+| --- | --- |
+| ![Windows 主界面](docs/windows-codex.png) | ![macOS 主界面](docs/macos-codex.png) |
+
+## Windows 0.14 Beta 5
 
 **免费使用 · 源码公开 · 个人非商业许可**
 MiScenes 独立开发，不收费、不捆绑销售。可按[项目许可](LICENSE)学习、修改和免费分享。第三方驱动、库与资源保留各自的授权条件。项目与所列品牌无隶属或官方合作关系。

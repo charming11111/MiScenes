@@ -36,49 +36,36 @@ impl Canvas {
         let [x, y, w, h] = r;
         let hover = v.hover == id;
         v.hits.push((id, r));
-        if primary {
-            self.gradient(
-                r,
-                10,
-                if hover { 0x467fff } else { 0x3266ed },
-                if hover { 0x8a66ff } else { 0x7048ec },
-            );
-        } else {
-            self.rect(r, 10, if hover { duo(0x99adff, 0x617bf4) } else { LINE });
-            self.rect(
-                [x + 1, y + 1, w - 2, h - 2],
-                9,
-                if hover { TINT } else { duo(0xffffff, 0x1c263b) },
-            );
-        }
-        let c = if primary { WHITE } else { INK };
+        self.rect(r,9,if hover {duo(0xd3dcff,0x405183)} else if primary {TINT} else {duo(0xe9edf6,0x252d40)});
+        let c = if primary { BLUE } else { INK };
         if icon.is_empty() {
-            self.label(r, text, 14, true, c, true);
+            self.label(r, text, 13, false, c, true);
             return;
         }
-        let start = x + (w - 24 - text.chars().count() as i32 * 14) / 2;
+        if text.is_empty(){self.icon(r,icon,16,c);return;}
+        let start = x + (w - 24 - text.chars().count() as i32 * 13) / 2;
         self.icon(
             [start, y, 19, h],
             icon,
             16,
             if primary {
-                WHITE
+                BLUE
             } else {
-                duo(0x4961a7, 0xb2c5ff)
+                INK
             },
         );
-        self.label([start + 24, y, w - 22, h], text, 14, true, c, false);
+        self.label([start + 24, y, w - 22, h], text, 13, false, c, false);
     }
     pub(super) unsafe fn title_controls(&self, v: &mut View) {
         let sel = v.c.selected;
         let main = if v.mouse {
-            "鼠标模式"
+            "鼠标"
         } else if v.blocked && v.c.auto {
             match v.exe.as_str(){"searchhost.exe"|"searchapp.exe"=>"Windows 搜索","startmenuexperiencehost.exe"=>"开始菜单",_=>"未匹配"}
         } else {
             &v.c.scenes[sel].name
         };
-        self.txt(234, 13, 180, main, 24, INK, true);
+        self.txt(201, 10, 229, if main=="Codex 对话"{"Codex"}else{main}, 20, INK, true);
         let status = if v.reconnecting {
             "正在重连".into()
         } else if !v.online {
@@ -98,29 +85,22 @@ impl Canvas {
         } else {
             format!("自动匹配  ·  {}", v.exe.trim_end_matches(".exe"))
         };
-        let dot = if v.online && !v.paused {
-            duo(0x08a978, 0x45e3b6)
-        } else {
-            0xf2a650
-        };
-        self.rect([235, 53, 8, 8], 4, dot);
-        self.txt(251, 42, 167, &status, 13, SOFT, false);
-        self.rect([414,22,159,40],11,WHITE);
+        self.txt(201,35,265,&status,12,SOFT,false);
         let mode=if !v.c.auto{462}else if v.c.uniform{461}else{35};
-        for (i,(id,name)) in [(35,"智能"),(461,"全局"),(462,"关闭")].into_iter().enumerate(){
-            let r=[417+i as i32*51,25,51,34];
+        for (i,(id,name)) in [(35,"智能"),(461,"全局"),(462,"固定")].into_iter().enumerate(){
+            let r=[478+i as i32*64,22,60,31];
             v.hits.push((id,r));
-            self.rect(r,9,if id==mode{BLUE}else if v.hover==id{TINT}else{WHITE});
-            self.label(r,name,14,true,if id==mode{0xffffff}else{INK},true);
+            self.rect(r,9,if id==mode{TINT}else if v.hover==id{duo(0xd3dcff,0x405183)}else{duo(0xe9edf6,0x252d40)});
+            self.label(r,name,14,true,if id==mode{BLUE}else{INK},true);
         }
         self.action(
             v,
             42,
-            [582, 22, 148, 40],
+            [675, 22, 91, 31],
             if v.mouse {
-                "退出鼠标模式"
+                "退出鼠标"
             } else {
-                "鼠标模式"
+                "鼠标"
             },
             "@\u{e962}",
             v.mouse,
@@ -128,7 +108,7 @@ impl Canvas {
         self.action(
             v,
             16,
-            [741, 22, 142, 40],
+            [773, 22, 115, 31],
             if v.paused {
                 "恢复映射"
             } else {
@@ -141,9 +121,7 @@ impl Canvas {
     pub(super) unsafe fn binding(&self, v: &mut View) {
         let k = v.key;
         let s = v.c.selected;
-        let r = [473, 86, 410, 422];
-        self.rect(r, 18, LINE);
-        self.rect([474, 87, 408, 420], 17, WHITE);
+        self.rect([450,76,438,386],14,WHITE);
         let title = match k {
             0..=3 => format!("方向键 · {}", KEYS[k]),
             9 | 10 => KEYS[k].to_string(),
@@ -157,38 +135,9 @@ impl Canvas {
         } else {
             format!("VK   0x{code:02X}")
         };
-        self.txt(495, 104, 156, &title, 22, INK, true);
-        self.txt(496, 131, 135, &info, 12, SOFT, false);
-        if v.c.scenes[s].kind == Some(0) {
-            let wheel = v.c.scenes[s].keys[0][0] == 20;
-            self.btn(
-                v,
-                41,
-                [641, 112, 110, 34],
-                if wheel && !v.c.manual_wheel {
-                    "智能滚轮"
-                } else if wheel {
-                    "普通滚轮"
-                } else {
-                    "方向键翻页"
-                },
-                TINT,
-                BLUE,
-            );
-        }
-        self.btn(
-            v,
-            14,
-            [759, 112, 102, 34],
-            if v.learn {
-                "取消学习"
-            } else {
-                "学习按键"
-            },
-            BG,
-            INK,
-        );
-        self.rect([495, 170, 366, 1], 0, LINE);
+        self.txt(467,87,151,&title,17,INK,true);
+        self.action(v,37,[664,87,116,30],if v.c.scenes[s].apps.contains(&v.exe){"解除关联"}else{"关联应用"},"@\u{e71b}",false);
+        self.action(v,14,[787,87,87,30],if v.learn{"取消"}else{"学习"},"@\u{e713}",v.learn);
         let keys = v.c.mapped(k);
         let repeat = v.direct && matches!(k, 9 | 10) && matches!(keys, [6 | 7 | 20 | 21, 0, 0]);
         let lock = k == 11 && keys == [0; 3] && !v.prefs.disable_lock && v.direct;
@@ -217,41 +166,16 @@ impl Canvas {
             format!("{} ms 内", double_ms()),
             format!("{} ms 起", start),
         ];
-        for (i, (name, icon, accent)) in [
-            ("单击", "@\u{ee01}", duo(0x365cf3, 0x86a9ff)),
-            ("双击", "@\u{ee02}", duo(0x8553e0, 0xc39bff)),
-            ("长按", "@\u{ee03}", duo(0x087e91, 0x57dbc8)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let y = 187 + i as i32 * 72;
+        for (i,(name,icon)) in [("单击","@\u{ee11}"),("双击","@\u{ee12}"),("长按","@\u{ee03}")].into_iter().enumerate(){
+            let y = 127 + i as i32 * 91;
             let id = 10 + i;
             let hover = v.hover == id;
-            let row = [492, y, 372, 62];
+            let row = [464, y, 410, 84];
+            let accent=duo(0x3553d6,0xa3b5ff);
             v.hits.push((id, row));
-            self.rect(
-                row,
-                12,
-                if hover {
-                    accent
-                } else {
-                    duo(0xe7ecf7, 0x2a3650)
-                },
-            );
-            self.rect(
-                [493, y + 1, 370, 60],
-                11,
-                if hover { TINT } else { duo(0xf6f8fe, 0x1c263b) },
-            );
-            self.rect(
-                [504, y + 13, 36, 36],
-                11,
-                mix(duo(0xffffff, 0x131d33), accent, 0.16),
-            );
-            self.icon([504, y + 13, 36, 36], icon, 22, accent);
-            self.txt(552, y + 6, 80, name, 15, INK, true);
-            self.txt(552, y + 28, 88, &hints[i], 12, SOFT, false);
+            self.rect(row,11,if hover{TINT}else{duo(0xe9edf6,0x252d40)});
+            self.icon([472,y+24,36,36],icon,20,accent);
+
             let a = keys[i];
             let policy=v.c.scenes[v.c.selected].policy[k][i];
             let custom = if policy==0 && v.c.global[k][i]!=0{format!("全局 · {}",v.c.label(a))}else{v.c.label(a)};
@@ -289,44 +213,26 @@ impl Canvas {
                 (_, 1) => "播放 / 暂停",
                 _ => &custom,
             };
-            let c = if a == 0 && !repeat { SOFT } else { INK };
-            self.label([638, y + 1, 187, 60], text, 14, true, c, true);
-            self.icon(
-                [830, y + 1, 25, 60],
-                "@\u{e76c}",
-                13,
-                if hover { accent } else { SOFT },
-            );
+            let binding=format!("{} · {}",name,text);
+            let hint=if text=="未设置"{"点击设置此操作"}else{&hints[i]};
+            let (title,desc)=if k==4 && v.c.scenes[s].kind==Some(9) && keys==[34,0,0] {
+                [("短按确认","打开当前选项，或确认已核对的语音草稿"),
+                 ("双击","未设置 · 点击添加操作"),
+                 ("长按","未设置 · 点击添加操作")][i]
+            }else{(binding.as_str(),hint)};
+            self.txt(513,y+17,344,title,13,INK,true);
+            self.txt(513,y+37,344,desc,12,INK,false);
         }
-        self.rect([495, 413, 366, 1], 0, LINE);
-        self.action(
-            v,
-            36,
-            [492, 440, 112, 40],
-            if v.test {
-                "结束检测"
-            } else {
-                "按键检测"
-            },
-            "@\u{ee04}",
-            true,
-        );
-        self.action(
-            v,
-            37,
-            [611, 440, 107, 40],
-            if v.c.scenes[s].apps.contains(&v.exe) {
-                "解除关联"
-            } else {
-                "关联应用"
-            },
-            "@\u{e71b}",
-            false,
-        );
-        self.btn(v, 33, [723, 440, 60, 40], "清空", WHITE, SOFT);
+        self.txt(467,391,397,if v.test||v.learn{&v.note}else{&info},12,BLUE,false);
+        self.action(v,36,[464,419,105,30],if v.test{"结束检测"}else{"按键检测"},"@\u{ee04}",false);
+        if v.c.scenes[s].kind==Some(0){
+            let wheel=v.c.scenes[s].keys[0][0]==20;
+            self.btn(v,41,[576,419,107,30],if wheel&&!v.c.manual_wheel{"智能滚轮"}else if wheel{"普通滚轮"}else{"方向键翻页"},TINT,BLUE);
+        }
+        self.btn(v,33,[728,419,65,30],"清空",duo(0xe9edf6,0x252d40),INK);
         for (j, icon) in ["@\u{e7a7}", "@\u{e7a6}"].into_iter().enumerate() {
             let id = 44 + j;
-            let r = [786 + j as i32 * 41, 440, 36, 40];
+            let r = [800 + j as i32 * 39, 419, 34, 30];
             let ok = v.history[j] && !v.test && !v.learn;
             if ok {
                 v.hits.push((id, r))
@@ -457,7 +363,7 @@ impl Canvas {
                 let id = 400 + idx;
                 v.hits.push((id, r));
                 if p.action == idx {
-                    self.gradient(r, 8, 0x3169ee, 0x7046e8)
+                    self.rect(r, 9, BLUE)
                 } else if v.hover == id {
                     self.rect(r, 8, TINT)
                 }

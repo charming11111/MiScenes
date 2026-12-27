@@ -17,12 +17,12 @@ pub fn logical(lp: isize) -> isize {
 use super::*;
 use std::cell::RefCell;
 const WHITE: u32 = 0xffffff;
-const BLUE: u32 = 0x485dff;
-const INK: u32 = 0x17233c;
-const SOFT: u32 = 0x62718b;
-const LINE: u32 = 0xe1e7f1;
-const BG: u32 = 0xf4f6fb;
-const TINT: u32 = 0xe9edff;
+const BLUE: u32 = 0x475ce4;
+const INK: u32 = 0x1d1e23;
+const SOFT: u32 = 0x676b76;
+const LINE: u32 = 0xe1e5ef;
+const BG: u32 = 0xf3f5fa;
+const TINT: u32 = 0xe0e7ff;
 fn duo(light: u32, dark: u32) -> u32 {
     if DARK.get() {
         dark
@@ -45,7 +45,7 @@ pub use studio::Picker;
 pub unsafe fn chrome(h: HWND) {
     use windows_sys::Win32::Graphics::Dwm::*;
     let dark = DARK.get() as u32;
-    let caption = color(duo(0xffffff, 0x101626));
+    let caption = color(duo(0xffffff, 0x101420));
     let _ = DwmSetWindowAttribute(
         h,
         DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
@@ -100,9 +100,9 @@ pub unsafe fn edit(h: HWND) {
         w("EDIT").as_ptr(),
         nil(),
         WS_CHILD | ES_AUTOHSCROLL as u32,
-        px(36),
+        px(21),
         px(409),
-        px(146),
+        px(140),
         px(24),
         h,
         5 as HMENU,
@@ -215,20 +215,20 @@ pub fn set_theme(index: usize) {
 }
 fn tint(c: u32, text: bool) -> u32 {
     if !DARK.get() {
-        return c;
+        return if text && c==BLUE {0x3553d6} else {c};
     }
     match c {
-        WHITE if !text => 0x171e30,
-        BLUE if text => 0xb3c5ff,
-        BLUE => 0x5262fa,
-        BG => 0x0c101c,
+        WHITE if !text => 0x1a2030,
+        BLUE if text => 0xa3b5ff,
+        BLUE => 0x475ce4,
+        BG => 0x101420,
         LINE => 0x2a354e,
         INK => 0xf1f5ff,
         SOFT => 0x9baac9,
-        TINT => 0x283663,
+        TINT => 0x303e69,
         0x475671 => 0xc2cce2,
         0xdce6fc => 0x35496b,
-        0xf9fafe => 0x202a40,
+        0xf9fafe => 0x252d40,
         0xe6eaf3 => 0x10141d,
         _ => c,
     }
@@ -332,7 +332,7 @@ impl Canvas {
             1,
             0,
             0,
-            CLEARTYPE_QUALITY as u32,
+            ANTIALIASED_QUALITY as u32,
             0,
             w(if icon {
                 "Segoe MDL2 Assets"
@@ -372,7 +372,7 @@ impl Canvas {
     unsafe fn btn(&self, v: &mut View, id: usize, r: [i32; 4], s: &str, bg: u32, fg: u32) {
         v.hits.push((id, r));
         if bg == BLUE && v.hover != id {
-            self.gradient(r, 9, 0x356cf4, 0x714bef);
+            self.rect(r, 9, BLUE);
         } else {
             self.rect(
                 r,
@@ -684,7 +684,7 @@ impl Canvas {
             ),
             (
                 "操作提示",
-                "模式切换、操作反馈和异常提示，附遥控器电量",
+                "模式切换、语音状态和操作反馈",
                 Some(!v.prefs.hide_osd),
             ),
         ]
@@ -731,6 +731,7 @@ impl Canvas {
             },
             !v.prefs.computer_mic,
         );
+        self.btn(v,332,[618,390,166,36],["顶部居中  ▾","左上角  ▾","右上角  ▾","底部居中  ▾"][v.prefs.hud_pos.min(3)],TINT,BLUE);
         self.btn(v,309,[513,330,98,36],if v.prefs.silent_mic {"提示音关"} else {"提示音开"},TINT,BLUE);
         self.btn(v,310,[617,330,70,36],"音量",TINT,BLUE);
         self.btn(v,308,[693,330,102,36],"语音中心",TINT,BLUE);
@@ -739,7 +740,7 @@ impl Canvas {
         let Some(id) = v.scene_menu else { return; };
         let add = id == 142;
         let idx = id.saturating_sub(500);
-        let row = 113 + idx.saturating_sub(v.scene_top).min(9) as i32 * 31;
+        let row = 118 + idx.saturating_sub(v.scene_top).min(9) as i32 * 31;
         let y = if add { 350 } else if row < 308 { row + 32 } else { row - 94 };
         v.remote = false;
         v.hits.clear();
@@ -827,48 +828,37 @@ impl Canvas {
             return;
         }
         self.rect([0, 0, 906, 568], 0, BG);
-        self.rect([0, 0, 216, 568], 0, WHITE);
-        self.rect([216, 0, 1, 568], 0, LINE);
-        let logo = scene_icon(108);
-        if !logo.is_null() {
-            DrawIconEx(self.dc, 15, 21, logo, 38, 38, 0, nil(), DI_NORMAL);
-        }
-        self.txt(60, 15, 92, "MiScenes", 18, INK, true);
-        self.txt(61, 36, 85, "遥控场景", 12, SOFT, false);
-        self.rect([19, 76, 178, 1], 0, LINE);
-        let battery = if let Some(n) = v.battery {
-            format!("{n}%")
-        } else {
-            "—".to_owned()
-        };
-        let (edge, fill, ink) = battery_colors(v.battery);
-        self.rect([153, 28, 46, 24], 6, edge);
-        self.rect([201, 35, 3, 10], 2, edge);
-        self.rect(
-            [155, 30, 42, 20],
-            4,
-            battery_tint(v.battery),
-        );
-        if let Some(n @ 1..=100) = v.battery {
-            let width = (42 * n as i32 + 50) / 100;
-            self.rect([155, 30, width.max(2), 20], 4.min(width.max(2) / 2), fill);
-        }
-        self.label([153, 28, 46, 24], &battery, 13, true, ink, true);
-        v.hits.push((83, [149, 16, 58, 46]));
-        self.txt(20,80,86,&format!("我的场景 {}",v.c.scenes.len()),13,SOFT,true);
+        self.rect([0,0,181,568],0,WHITE);
+        let logo=scene_icon(108);
+        if !logo.is_null(){DrawIconEx(self.dc,15,16,logo,30,30,0,nil(),DI_NORMAL);}
+        self.txt(53,9,123,"MiScenes",17,INK,true);
+        self.txt(53,27,123,if v.reconnecting{"正在重连"}else if v.paused{"已暂停"}else if v.online{"已连接 · 1 台"}else{"未连接"},11,if v.online&&!v.paused&&!v.reconnecting{duo(0x168340,0x67dda0)}else{SOFT},false);
+        let n=v.battery;
+        let (edge,_,ink)=battery_colors(n);
+        let badge=duo(battery_tint(n),mix(0x1a2030,edge,0.15));
+        let fg=duo(ink,mix(edge,0xffffff,0.5));
+        self.rect([13,56,155,26],7,badge);
+        self.rect([22,63,21,12],3,fg);
+        self.rect([23,64,19,10],2,badge);
+        self.rect([44,67,2,4],1,fg);
+        if let Some(level @ 1..=100)=n {self.rect([24,65,(17*level as i32/100).max(1),8],1,edge);}
+        self.txt(52,54,65,"遥控器",11,fg,true);
+        self.label([117,56,48,26],&n.map_or("—".into(),|n|format!("{n}%")),12,true,fg,true);
+        v.hits.push((83,[13,56,155,26]));
+        self.txt(19,85,78,&format!("我的场景  {}",v.c.scenes.len()),11,SOFT,true);
         if v.c.scenes.len() > 10 && v.edit == 0 {
             let max = v.c.scenes.len()-10;
-            for (id,x,enabled,icon) in [(46,105,v.scene_top>0,"@\u{e70e}"),(47,130,v.scene_top<max,"@\u{e70d}")] {
-                if enabled { v.hits.push((id,[x,79,24,30])); }
-                if enabled && v.hover == id { self.rect([x,81,24,26],6,TINT); }
-                self.icon([x,79,24,30],icon,12,if enabled {BLUE} else {SOFT});
+            for (id,x,enabled,icon) in [(46,93,v.scene_top>0,"@\u{e70e}"),(47,116,v.scene_top<max,"@\u{e70d}")] {
+                if enabled { v.hits.push((id,[x,85,22,30])); }
+                if enabled && v.hover == id { self.rect([x,87,22,26],6,TINT); }
+                self.icon([x,85,22,30],icon,12,if enabled {BLUE} else {SOFT});
             }
             let size = 3080 / v.c.scenes.len() as i32;
-            let y = 114 + (308-size)*v.scene_top.min(max) as i32/max as i32;
-            self.rect([206,114,3,308],2,BG);
-            self.rect([206,y,3,size],2,duo(0xaabce5,0x536892));
+            let y = 118 + (308-size)*v.scene_top.min(max) as i32/max as i32;
+            self.rect([176,118,2,308],2,BG);
+            self.rect([176,y,2,size],2,duo(0xaabce5,0x536892));
         }
-        self.btn(v, 32, [155, 79, 38, 30], "···", BG, SOFT);
+        self.action(v,142,[143,87,26,26],"","@\u{e710}",false);
         let sel = v.c.selected;
         let first = if v.edit != 0 {
             v.edit.checked_sub(540).unwrap_or(sel).saturating_sub(6)
@@ -879,15 +869,15 @@ impl Canvas {
             .take(if v.edit == 0 { 10 } else { 7 })
             .enumerate()
         {
-            let y = 113 + 31 * j as i32;
+            let y = 118 + 31 * j as i32;
             let id = if i<40{100+i}else{560+i};
             let active = i == sel;
-            let r = [14, y, 188, 30];
+            let r = [11, y, 159, 29];
             v.hits.push((id, r));
             if active {
-                self.gradient(r, 8, 0x2967ef, 0x7046e8)
+                self.rect(r, 9, TINT)
             } else if v.hover == id {
-                self.rect(r, 8, TINT)
+                self.rect(r, 9, duo(0xe9edf6,0x252d40))
             }
             let name = &v.c.scenes[i].name;
             let ico = match v.c.scenes[i]
@@ -895,7 +885,7 @@ impl Canvas {
                 .and_then(|k| smart::NAMES.get(k).copied())
                 .unwrap_or(name.as_str())
             {
-                "Codex 对话" => "@\u{e8bd}",
+                "Codex 对话" => "@\u{ee10}",
                 "在线长视频" => "@\u{e714}",
                 "音乐控制" => "@\u{e189}",
                 "幻灯放映" => "@\u{e7f4}",
@@ -910,33 +900,25 @@ impl Canvas {
                 "视频全屏" => "@\u{e740}",
                 _ => "@\u{e8a9}",
             };
-            let accent = [
-                0x26c9c2, 0x849eff, 0x48acfb, 0xab88fa, 0xf08fa8, 0xff9a75, 0xfdb64d, 0x63acff,
-                0x5bd59b, 0x6acec5, 0xa4a3e8,
-            ][v.c.scenes[i].kind.unwrap_or(10).min(10)];
-            let fg = if active { 0xfefefe } else { 0x475671 };
-            let icon_col = if active {
-                0xfefefe
-            } else if DARK.get() {
-                accent
-            } else {
-                mix(accent, 0x09104d, 0.32)
-            };
-            self.icon([24, y, 26, 30], ico, 18, icon_col);
-            self.label([60, y, 112, 30], name, 14, active, fg, false);
+            let fg = if active { BLUE } else { INK };
+            let icon_col = if active { BLUE } else { SOFT };
+            self.icon([17, y, 22, 29], ico, 15, icon_col);
+            self.label([46, y, 100, 29], if name=="Codex 对话"{"Codex"}else{name}, 13, active, fg, false);
             if v.edit == 0 {
                 let more = 500 + i;
-                v.hits.push((more, [171, y, 31, 30]));
+                v.hits.push((more, [146, y, 24, 29]));
                 if v.hover == more || v.scene_menu == Some(more) {
-                    self.rect([174, y + 3, 24, 24], 7, if active { 0x5263de } else { TINT });
+                    self.rect([146, y + 3, 22, 23], 7, if active { WHITE } else { TINT });
                 }
-                for x in [180, 186, 192] {
-                    self.rect([x - 1, y + 14, 3, 3], 1, if active { 0xfefefe } else { SOFT });
+                if v.hover==more || v.hover==id {for x in [152,157,162] {
+                    self.rect([x - 1, y + 14, 3, 3], 1, if active { BLUE } else { SOFT });}
                 }
             }
         }
         if v.edit == 0 {
-            self.action(v, 142, [15, 449, 186, 40], "添加场景", "@\u{e710}", true);
+            self.action(v,141,[13,451,73,29],"新建","@\u{e710}",false);
+            self.action(v,2,[95,451,73,29],"复制","@\u{e8c8}",false);
+            self.action(v,40,[13,489,155,29],if v.overview{"编辑键位"}else{"键位总览"},"@\u{e80a}",v.overview);
         } else {
             self.txt(
                 24,
@@ -953,15 +935,15 @@ impl Canvas {
                 INK,
                 true,
             );
-            self.rect([24, 400, 169, 40], 8, BLUE);
-            self.rect([25, 401, 167, 38], 7, WHITE);
-            self.btn(v, 30, [24, 449, 77, 34], "取消", BG, SOFT);
-            self.btn(v, 31, [111, 449, 82, 34], "保存", BLUE, WHITE);
+            self.rect([13, 400, 155, 40], 8, BLUE);
+            self.rect([14, 401, 153, 38], 7, WHITE);
+            self.btn(v, 30, [13, 449, 73, 34], "取消", BG, SOFT);
+            self.btn(v, 31, [95, 449, 73, 34], "保存", BLUE, WHITE);
         }
-        self.rect([20, 506, 176, 1], 0, LINE);
-        self.action(v, 70, [14, 517, 86, 36], "设置", "@\u{e713}", v.settings);
-        self.btn(v, 17, [103, 517, 49, 36], "收起", WHITE, SOFT);
-        self.btn(v, 63, [153, 517, 49, 36], "退出", WHITE, SOFT);
+        self.btn(v,32,[133,12,37,29],"···",WHITE,SOFT);
+        self.action(v, 70, [13, 529, 80, 30], "设置", "@\u{e713}", v.settings);
+        self.btn(v, 17, [94, 529, 39, 30], "收起", WHITE, SOFT);
+        self.btn(v, 63, [134, 529, 39, 30], "退出", WHITE, SOFT);
         if let Some(p) = v.picker {
             self.picker(v, p);
             return;
@@ -1023,9 +1005,9 @@ impl Canvas {
                 }
             }
             self.txt(
-                245,
+                473,
                 516,
-                626,
+                405,
                 &format!(
                     "退出后恢复「{}」 · 单次长按移动最多 5 秒",
                     v.c.scenes[sel].name
@@ -1037,53 +1019,28 @@ impl Canvas {
             return;
         }
 
-        self.action(
-            v,
-            40,
-            [624, 519, 118, 36],
-            if v.overview {
-                "编辑键位"
-            } else {
-                "键位总览"
-            },
-            "@\u{e80a}",
-            v.overview,
-        );
-        self.action(v, 39, [751, 519, 132, 36], "前台防误触", "@\u{ea18}", false);
-        if v.c.scenes[sel].kind == Some(9) {
-            self.icon([230, 519, 22, 36], "@\u{e720}", 16, BLUE);
-            self.label([256,519,66,36],"语音识别",14,true,INK,true);
-            self.rect([328,516,286,42],13,LINE);
-            self.rect([329,517,284,40],12,duo(0xf3f6fc,0x151d30));
-            for (i,name) in ["Codex 原生","Windows 听写"].iter().enumerate() {
-                let id=330+i;
-                let x=332+i as i32*140;
-                let area=[x,520,138,34];
-                v.hits.push((id,area));
-                if v.prefs.codex_windows == (i==1) {
-                    self.gradient(area,10,0x356cf4,0x714bef);
-                    self.icon([x+9,520,18,34],"@\u{e73e}",13,WHITE);
-                    self.label([x+25,520,109,34],name,14,true,WHITE,true);
-                } else {
-                    if v.hover==id {self.rect(area,10,TINT);}
-                    self.label(area,name,14,true,if v.hover==id {BLUE}else{SOFT},true);
+        if v.overview {
+            if v.c.scenes[sel].kind==Some(9){
+                for (i,name) in ["Codex 原生","Windows 听写"].iter().enumerate(){
+                    self.action(v,330+i,[328+i as i32*150,517,144,34],name,"",v.prefs.codex_windows==(i==1));
                 }
+            }else{self.txt(232,522,312,"点击任意一行编辑对应按键",13,SOFT,false);}
+            self.action(v,39,[751,519,132,36],"前台防误触","@\u{ea18}",false);
+        }else{
+            self.rect([450,473,438,79],14,WHITE);
+            if v.c.scenes[sel].kind==Some(9){
+                self.action(v,39,[576,419,139,30],"前台防误触","@\u{ea18}",false);
+                self.txt(467,476,114,"语音识别",13,INK,true);
+                self.txt(595,476,142,if v.prefs.disable_voice{"语音已停用"}else if v.prefs.computer_mic{"电脑麦克风"}else{"遥控器麦克风"},12,SOFT,false);
+                self.action(v,308,[765,480,109,24],"语音中心","@\u{ee04}",false);
+                for (i,name) in ["Codex 原生","Windows 听写"].iter().enumerate(){
+                    self.action(v,330+i,[464+208*i as i32,512,202,28],name,"",v.prefs.codex_windows==(i==1));
+                }
+            }else{
+                self.txt(466,475,399,&v.note,12,SOFT,false);
+                self.action(v,308,[464,511,202,29],"语音中心","@\u{ee04}",false);
+                self.action(v,39,[672,511,202,29],"前台防误触","@\u{ea18}",false);
             }
-        } else {
-        self.icon([230, 520, 22, 35], "@\u{e946}", 16, SOFT);
-        self.txt(
-            258,
-            522,
-            358,
-            if v.overview {
-                "点击任意一行编辑对应按键"
-            } else {
-                &v.note
-            },
-            13,
-            SOFT,
-            false,
-        );
         }
         if v.overview {
             self.rect([230, 86, 653, 422], 17, LINE);
@@ -1210,16 +1167,16 @@ unsafe fn render(dest: HDC) {
             canvas.scene_popup(v);
         });
         SetMapMode(dc, MM_TEXT);
-        SetStretchBltMode(buffer, HALFTONE);
-        SetBrushOrgEx(buffer, 0, 0, nil());
-        StretchBlt(buffer, 0, 0, width, height, dc, 0, 0, sw, sh, SRCCOPY);
-        SetBkMode(buffer, TRANSPARENT as i32);
-        CAPTIONS.with_borrow_mut(|v| {
-            let canvas = Canvas { dc: buffer };
-            for item in v.drain(..) {
-                canvas.paint_text(&item)
-            }
+        // Rasterize labels and vector paths at the same resolution before downsampling.
+        let dpi=DPI.replace(288);
+        CAPTIONS.with_borrow_mut(|v|{
+            let canvas=Canvas{dc};
+            for item in v.drain(..){canvas.paint_text(&item)}
         });
+        DPI.set(dpi);
+        SetStretchBltMode(buffer,HALFTONE);
+        SetBrushOrgEx(buffer,0,0,nil());
+        StretchBlt(buffer,0,0,width,height,dc,0,0,sw,sh,SRCCOPY);
         BitBlt(dest, 0, 0, width, height, buffer, 0, 0, SRCCOPY);
         SelectObject(buffer, old);
         SelectObject(dc, prev);
@@ -1260,8 +1217,8 @@ fn render_and_check_targets() {
         });
         render(dc);
         GdiFlush();
-        assert_eq!(hit(343 + 230 * 65536), 204);
-        assert_eq!(hit(176 + 40 * 65536), 83);
+        assert_eq!(hit(317 + 232 * 65536), 204);
+        assert_eq!(hit(100 + 69 * 65536), 83);
         assert_eq!(hit(92 + 161 * 65536), 101);
         assert_eq!(hit(765 + 300 * 65536), 11);
         fs::create_dir_all(".build").unwrap();
@@ -1281,11 +1238,12 @@ fn render_and_check_targets() {
         render(dc);
         GdiFlush();
         assert_eq!(hit(780 + 122 * 65536), 71);
+        assert_eq!(hit(673+402*65536),332);
         assert_eq!(hit(580 + 80 * 65536),323);
         assert_eq!(hit(782 + 80 * 65536),324);
         assert_eq!(hit(540 + 301*65536),320);
         assert_eq!(hit(721 + 301*65536),321);
-        assert_ne!(hit(343 + 230 * 65536), 204);
+        assert_ne!(hit(317 + 232 * 65536), 204);
         fs::write(
             ".build/prefs.bgra",
             std::slice::from_raw_parts(bits as *const u8, 906 * 568 * 4),
@@ -1325,7 +1283,7 @@ fn render_and_check_targets() {
         for (page, name, x, y, expected) in [
             (1, "control", 800, 362, 99),
             (2, "manage", 790, 242, 300),
-            (3, "dark", 343, 230, 204),
+            (3, "dark", 317, 232, 204),
         ] {
             set_theme(1);
             UI.with_borrow_mut(|v| {
@@ -1351,7 +1309,7 @@ fn render_and_check_targets() {
         assert_eq!(hit(533 + 146 * 65536), 401);
         for (x,id) in [(498,455),(650,456),(715,451),(840,450)]{assert_eq!(hit(x + 35 * 65536),id);}
         assert_eq!(hit(320+535*65536),457);
-        assert_ne!(hit(343 + 230 * 65536), 204);
+        assert_ne!(hit(317 + 232 * 65536), 204);
         fs::write(
             ".build/picker.bgra",
             std::slice::from_raw_parts(bits as *const u8, 906 * 568 * 4),
@@ -1363,9 +1321,9 @@ fn render_and_check_targets() {
             v.picker = None;
         });
         render(dc);
-        assert_eq!(hit(670 + 530 * 65536), 40);
-        assert_eq!(hit(799 + 450 * 65536), 44);
-        assert_eq!(hit(844 + 450 * 65536), 45);
+        assert_eq!(hit(72 + 504 * 65536), 40);
+        assert_eq!(hit(812 + 433 * 65536), 44);
+        assert_eq!(hit(850 + 433 * 65536), 45);
         UI.with_borrow_mut(|v| {
             let extra = v.c.scenes[0].clone();
             v.c.scenes.push(extra);
@@ -1374,10 +1332,10 @@ fn render_and_check_targets() {
         render(dc);
         assert_eq!(hit(45 + 125 * 65536), 101);
         assert_eq!(hit(45 + 404 * 65536), 110);
-        assert_eq!(hit(55 + 465 * 65536), 142);
-        assert_eq!(hit(154 + 465 * 65536), 142);
-        assert_eq!(hit(116 + 90 * 65536), 46);
-        assert_eq!(hit(185 + 124 * 65536), 501);
+        assert_eq!(hit(55 + 465 * 65536), 141);
+        assert_eq!(hit(154 + 465 * 65536), 2);
+        assert_eq!(hit(102 + 94 * 65536), 46);
+        assert_eq!(hit(155 + 128 * 65536), 501);
         UI.with_borrow_mut(|v| v.scene_menu = Some(142));
         render(dc);
         assert_eq!(hit(80 + 362 * 65536), 141);
@@ -1389,9 +1347,9 @@ fn render_and_check_targets() {
             v.scene_top = 0;
         });
         render(dc);
-        assert_eq!(hit(493 + 43 * 65536), 461);
-        assert_eq!(hit(616 + 43 * 65536), 42);
-        assert_eq!(hit(88 + 483 * 65536), 142);
+        assert_eq!(hit(565 + 43 * 65536), 461);
+        assert_eq!(hit(705 + 43 * 65536), 42);
+        assert_eq!(hit(154 + 98 * 65536), 142);
         UI.with_borrow_mut(|v| v.scene_menu = Some(500));
         render(dc);
         assert_eq!(hit(75 + 168 * 65536), 3);
@@ -1444,18 +1402,31 @@ fn render_and_check_targets() {
         assert_eq!(hit(480 + 145 * 65536), 200);
         assert_eq!(hit(480 + 475 * 65536), 211);
         let previous_scene=UI.with_borrow_mut(|v|{
-            let old=(v.c.selected,v.key,v.prefs.codex_windows);
+            let old=(v.c.selected,v.key,v.prefs.codex_windows,v.c.clone());
             v.c.selected=v.c.scenes.iter().position(|s|s.kind==Some(9)).unwrap();
-            v.key=0;
+            v.key=4;
+            v.c.scenes[v.c.selected].keys[4]=[34,0,0];
             old
         });
         for overview in [true,false]{
             UI.with_borrow_mut(|v|{v.overview=overview;v.prefs.codex_windows=overview;});
             render(dc);
-            assert_eq!(hit(390+535*65536),330);
-            assert_eq!(hit(540+535*65536),331);
+            if overview{
+                assert_eq!(hit(390+535*65536),330);
+                assert_eq!(hit(540+535*65536),331);
+            }else{
+                assert_eq!(hit(540+526*65536),330);
+                assert_eq!(hit(757+526*65536),331);
+                assert_eq!(hit(802+490*65536),308);
+                for theme in [1,0]{
+                    set_theme(theme);
+                    render(dc);
+                    GdiFlush();
+                    fs::write(format!(".build/codex-{theme}.bgra"),std::slice::from_raw_parts(bits as *const u8,906*568*4)).unwrap();
+                }
+            }
         }
-        UI.with_borrow_mut(|v|{v.c.selected=previous_scene.0;v.key=previous_scene.1;v.prefs.codex_windows=previous_scene.2;v.overview=true;});
+        UI.with_borrow_mut(|v|{v.c=previous_scene.3;v.c.selected=previous_scene.0;v.key=previous_scene.1;v.prefs.codex_windows=previous_scene.2;v.overview=true;});
         render(dc);
         GdiFlush();
         fs::write(
@@ -1472,7 +1443,7 @@ fn render_and_check_targets() {
         render(dc);
         GdiFlush();
         assert_eq!(hit(342 + 30 * 65536), 39);
-        assert_ne!(hit(343 + 230 * 65536), 204);
+        assert_ne!(hit(317 + 232 * 65536), 204);
         fs::write(
             ".build/guard.bgra",
             std::slice::from_raw_parts(bits as *const u8, 906 * 568 * 4),
@@ -1520,11 +1491,11 @@ fn scaled_controls() {
         render(dc);
         GdiFlush();
         for (x, y, id) in [
-            (343, 230, 204),
+            (317, 232, 204),
             (67, 405, 109),
-            (844, 450, 45),
+            (850, 433, 45),
             (6, 6, 0),
-            (493, 42, 461),
+            (565, 42, 461),
         ] {
             let lp = (px(x) + 65536 * px(y)) as isize;
             if id == 45 {

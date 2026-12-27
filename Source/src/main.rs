@@ -461,6 +461,7 @@ impl App {
         self.confirm = None;
         if !self.direct || self.paused || self.test {
             quarbor::remote_audio::finish(false);
+            view::osd::finish_voice();
             self.voice_pipe.take();
         }
         self.cancel_power();
@@ -598,7 +599,7 @@ impl App {
         }
         let menu = self.scene_menu.take();
         if id == 580 { return; }
-        if self.settings && matches!(id, 2 | 3 | 4 | 35 | 461 | 462 | 36 | 39 | 42 | 100..=139 | 600..=602 | 141) {
+        if self.settings && matches!(id, 2 | 3 | 4 | 35 | 461 | 462 | 36 | 39 | 40 | 42 | 100..=139 | 600..=602 | 141) {
             self.settings = false;
         }
         let mut c = self.c.clone();
@@ -609,11 +610,11 @@ impl App {
         if self.guard.is_some() && !matches!(id, 0 | 5 | 21 | 22 | 39 | 63) {
             self.toggle_guard();
         }
-        if self.pointer.active && matches!(id, 2 | 3 | 4 | 16 | 35 | 461 | 462 | 36 | 39 | 70 | 100..=139 | 600..=602 | 141) {
+        if self.pointer.active && matches!(id, 2 | 3 | 4 | 16 | 35 | 461 | 462 | 36 | 39 | 40 | 70 | 100..=139 | 600..=602 | 141) {
             self.leave_pointer_silently();
         }
         match id {
-            70..=80 | 84..=99 | 300..=331 => self.preference(id),
+            70..=80 | 84..=99 | 300..=332 => self.preference(id),
             44 | 45
                 if !self.pointer.active
                     && self.guard.is_none()
@@ -1596,6 +1597,7 @@ impl App {
                     self.voice_pipe = child.stdin.take();
                 }
             }
+            if !sending && !deleting && !self.prefs.hide_osd {view::osd::record(true);}
             self.author_busy = true;
             let win = self.h as usize;
             std::thread::spawn(move || {
@@ -1746,6 +1748,7 @@ impl App {
             self.stream_pending = None;
             self.release_draft();
             quarbor::remote_audio::finish(true);
+            view::osd::transcribe();
             if let Some(mut pipe) = self.voice_pipe.take() {
                 use std::io::Write;
                 let _ = pipe.write_all(&[1]);
@@ -2068,6 +2071,7 @@ impl App {
                             .spawn()
                     {
                         self.author_busy = true;
+                        if !self.prefs.hide_osd {view::osd::record(false);}
                         if (field||search) && self.prefs.computer_mic {self.voice_pipe=child.stdin.take();}else{quarbor::remote_audio::arm(self.remote_slot,child.stdin.take().unwrap());}
                         let win = self.h as usize;
                         std::thread::spawn(move || {
@@ -2874,6 +2878,7 @@ fn main() {
                         continue;
                     }
                     AUTHOR => {
+                        view::osd::finish_voice();
                         if msg.wParam==120 {app.last_submit=Some((msg.lParam as usize,Instant::now()));}
                         app.author_busy = false;
                         if matches!(msg.wParam, 221 | 222) {

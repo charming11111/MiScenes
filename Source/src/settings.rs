@@ -8,6 +8,9 @@ pub struct Prefs {
     pub exit: bool,
     pub speed: usize,
     pub hide_osd: bool,
+    pub hud_pos:usize,
+    pub hud_large:bool,
+    pub hud_alpha:usize,
     pub duration: usize,
     #[serde(default = "default_theme")]
     pub theme: usize,
@@ -46,6 +49,7 @@ impl Prefs {
     pub fn apply(&self) {
         model::set_timing(self.double, self.hold, self.repeat);
         view::set_theme(self.theme);
+        view::osd::style(self.hud_pos,self.hud_large,self.hud_alpha);
     }
     pub fn load(p: &std::path::Path) -> io::Result<Self> {
         if !p.exists() {
@@ -144,7 +148,7 @@ impl App {
             view::update(self);
             return;
         }
-        if !self.settings && id != 306 && id != 307 && !matches!(id,330|331) {
+        if !self.settings && id != 306 && id != 307 && !matches!(id,308|330|331) {
             return;
         }
         if id == 308 || id == 310 {
@@ -226,6 +230,19 @@ impl App {
             305 => next.drag = !next.drag,
             72 => next.tray = !next.tray,
             73 => next.exit = !next.exit,
+            332 => {
+                let mut items=Vec::new();
+                for (i,label) in ["顶部居中","左上角","右上角","底部居中","标准字号","大字号","标准透明度","更透明","不透明"].iter().enumerate(){
+                    let selected=i==next.hud_pos.min(3)||i==4+next.hud_large as usize||i==6+next.hud_alpha.min(2);
+                    items.push(format!("{} {}",if selected {"✓"}else{"　"},label));
+                }
+                match share::menu(self.h,&items){
+                    n @ 1..=4=>next.hud_pos=n-1,
+                    n @ 5..=6=>next.hud_large=n==6,
+                    n @ 7..=9=>next.hud_alpha=n-7,
+                    _=>return,
+                }
+            }
             74 => next.hide_osd = !next.hide_osd,
             75..=77 => next.speed = id - 75,
             78..=80 => next.duration = id - 78,
@@ -247,7 +264,7 @@ impl App {
         self.prefs.apply();
         view::chrome(self.h);
         view::osd::set_duration(self.prefs.duration);
-        if !self.prefs.hide_osd && (id == 74 || (78..=80).contains(&id)) {
+        if !self.prefs.hide_osd && (id == 332 || id == 74 || (78..=80).contains(&id)) {
             view::osd::notice("操作提示预览");
         }
         view::update(self);

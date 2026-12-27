@@ -1,0 +1,8 @@
+/.cache/
+/dist/
+/backups/
+/Hardware/
+/Screens/
+/preview.png
+.DS_Store
+._*

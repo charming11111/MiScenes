@@ -2,6 +2,10 @@ use super::*;
 // 24-unit master paths. Each polyline is a separate stroke.
 fn shape(id: char) -> &'static [&'static [(i32, i32)]] {
     match id as u32 {
+        0xee10 => &[&[(3,4),(21,4),(21,20),(3,20),(3,4)],&[(6,9),(9,12),(6,15)],&[(12,15),(17,15)]],
+        0xee11 => &[&[(3,6),(5,6)],&[(3,12),(5,12)],&[(3,18),(5,18)],&[(8,6),(21,6)],&[(8,12),(21,12)],&[(8,18),(21,18)]],
+        0xee12 => &[&[(7,12),(11,16),(17,8)]],
+
         0xee05 => &[
             &[(2, 6), (19, 6), (19, 18), (2, 18), (2, 6)],
             &[(22, 10), (22, 14)],
@@ -232,7 +236,7 @@ pub(super) unsafe fn glyph(dc: HDC, r: [i32; 4], id: char, size: i32, col: u32) 
         Ellipse(dc, x(a - d), y(b - d), x(a + d) + 1, y(b + d) + 1);
     };
     match id as u32 {
-        0xee03 => circle(12, 12, 9),
+        0xee03 | 0xee12 => circle(12, 12, 9),
         0xe774 => circle(12, 12, 10),
         0xe189 => {
             circle(5, 18, 3);
