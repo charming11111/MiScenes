@@ -501,13 +501,22 @@ impl Canvas {
             self.rect([244,233,635,128],16,WHITE);
             self.option(v,233,311,"自动检查更新","每 24 小时检查一次 GitHub，仅提醒，不自动安装",!v.prefs.disable_updates);
             self.txt(265,311,430,&v.release.description(),14,SOFT,false);
-            let (id, label) = match &v.release {
-                updates::Status::New(_) => (317,"立即升级"),
-                updates::Status::Downloading(_) => (317,"升级中…"),
-                updates::Status::Checking => (312,"检查中…"),
-                _ => (312,"检查更新"),
-            };
-            self.action(v,id,[715,306,144,40],label,"",true);
+            let area=[715,306,144,40];
+            match &v.release {
+                updates::Status::New(_) => {
+                    v.hits.push((317,area));
+                    let (left,right)=if v.hover==317 {(0x046044,0x075f60)}else{(0x08794e,0x00736e)};
+                    self.gradient(area,10,left,right);
+                    self.icon([747,306,19,40],"@\u{e896}",16,WHITE);
+                    self.label([771,306,76,40],"立即升级",14,true,WHITE,false);
+                }
+                updates::Status::Checking | updates::Status::Downloading(_) => {
+                    self.rect(area,10,TINT);
+                    let label=if matches!(&v.release,updates::Status::Checking) {"检查中…"}else{"升级中…"};
+                    self.label(area,label,14,true,SOFT,true);
+                }
+                _ => self.action(v,312,area,"检查更新","",true),
+            }
             self.action(v,313,[244,377,310,48],"GitHub 项目主页","@\u{e8a7}",false);
             self.action(v,314,[569,377,310,48],"问题反馈","@\u{e939}",false);
             self.action(v,316,[244,435,310,48],"个人非商业使用许可","@\u{e8a5}",false);
@@ -1299,10 +1308,16 @@ fn render_and_check_targets() {
             for (x,y,id) in [(612,165,318),(821,259,311),(750,320,312),(368,401,313),(651,401,314),(381,456,316),(690,456,315)]{
                 assert_eq!(hit(x+y*65536),id);
             }
-            for (status, expected) in [(updates::Status::Checking,312),(updates::Status::New("test".into()),317),(updates::Status::Downloading("test".into()),317),(updates::Status::Current,312)] {
+            for (status, expected) in [(updates::Status::Checking,0),(updates::Status::New("test".into()),317),(updates::Status::Downloading("test".into()),0),(updates::Status::Current,312)] {
                 UI.with_borrow_mut(|v| v.release=status);
                 render(dc);
                 assert_eq!(hit(750+320*65536),expected);
+                if expected!=0 {
+                    let pixel=GetPixel(dc,730,326);
+                    let green=(pixel>>8)&255;
+                    let blue=(pixel>>16)&255;
+                    if expected==317 {assert!(green>blue)}else{assert!(blue>green)}
+                }
                 assert_ne!(hit(608+320*65536),312);
             }
             fs::write(format!(".build/about-{theme}.bgra"),std::slice::from_raw_parts(bits as *const u8,906*568*4)).unwrap();

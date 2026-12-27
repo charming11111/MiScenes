@@ -1,4 +1,8 @@
-# MiScenes · 0.14 Beta 3
+# MiScenes · 0.14 Beta 4
+
+**0.14 Beta 4** · 运行中自动发现已配对且驱动就绪的 0004 和 00A4 遥控器。当前设备断开时，空闲后切换到可用设备。Codex 场景的 Windows 听写会等待草稿稳定。关于页发现新版本时显示绿色「立即升级」按钮。
+
+**0.14 Beta 4** · Detect paired 0004 and 00A4 remotes while running and switch to an available remote when idle after a disconnect. Windows dictation in Codex waits for a stable draft. A green upgrade button appears when an update is available.
 
 **0.14 Beta 3** · 微信和企业微信新增独立场景。短按菜单在会话列表和消息阅读间切换，长按上下连续移动。 / Dedicated WeChat and WeCom scenes. Tap Menu to switch between chats and message scrolling. Hold Up or Down to repeat.
 
