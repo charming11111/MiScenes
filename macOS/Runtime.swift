@@ -365,7 +365,7 @@ extension Controller {
           self.didHold=true
           if self.owner==front?.processIdentifier { stroke((53,[])) }
         }
-      } else if i==9 || i==10 {wheel(i==9);repeatKey{wheel(i==9)}}
+      } else if i==9 || i==10 {wheel(i==9);repeatKey(graded:true){wheel(i==9)}}
       return
     }
     if i==8 {
@@ -397,7 +397,7 @@ extension Controller {
         guard self.held==code,self.owner==front?.processIdentifier else {return}
         let scroll = { if !simulation {self.scrollVideoPage(i==0)} }
         scroll()
-        self.repeatKey(0.115,delay:0,scroll)
+        self.repeatKey(0.115,delay:0,graded:true,scroll)
       }
       return
     }
@@ -408,7 +408,7 @@ extension Controller {
       timer=Timer.scheduledTimer(withTimeInterval:0.45,repeats:false){_ in
         guard self.held==code,self.owner==front?.processIdentifier else {return}
         self.performKey(i,s,2)
-        self.repeatKey(videoRepeat(s),delay:0){self.performKey(i,s,2)}
+        self.repeatKey(videoRepeat(s),delay:0,graded:true){self.performKey(i,s,2)}
       }
       return
     }
@@ -421,11 +421,11 @@ extension Controller {
         if pageScroll {
           let scroll = { if !simulation {stroke((i==0 ? 126 : 125,[]))} }
           scroll()
-          self.repeatKey(0.065,delay:0,scroll)
+          self.repeatKey(0.065,delay:0,graded:true,scroll)
         } else {
           self.performKey(i,s,2)
           if [4,5].contains(first) && config.builtIn(s,i,2)==first {
-            self.repeatKey(seek ? videoRepeat(s) : 0.13,delay:0){self.performKey(i,s,2)}
+            self.repeatKey(seek ? videoRepeat(s) : 0.13,delay:0,graded:true){self.performKey(i,s,2)}
           }
         }
       }
@@ -439,7 +439,7 @@ extension Controller {
           self.repeatNavigation(start,code) {self.performKey(i,s,0)}
         }
       } else if [6,7,20,21,35,110,111].contains(first) || ([1,9,15].contains(s) && i<4) {
-        repeatKey { self.performKey(i,s,0) }
+        repeatKey(graded:[20,21,110,111].contains(first) || (i<4 && [2,3,4,5].contains(first))) { self.performKey(i,s,0) }
       }
     }
   }
@@ -458,14 +458,19 @@ extension Controller {
     }
     schedule(delay)
   }
-  func repeatKey(_ interval:TimeInterval=0.11,delay:TimeInterval=0.30,_ f: @escaping () -> Void) {
-    let start = Date()
-    timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { t in
-      guard self.owner == front?.processIdentifier, Date().timeIntervalSince(start) < 12 else {
-        t.invalidate()
-        return
+  func repeatKey(_ interval:TimeInterval=0.11,delay:TimeInterval=0.30,graded:Bool=false,_ f: @escaping () -> Void) {
+    let start=ProcessInfo.processInfo.systemUptime
+    guard let code=held else {return}
+    func schedule(_ gap:TimeInterval) {
+      timer=Timer.scheduledTimer(withTimeInterval:gap,repeats:false){_ in
+        let elapsed=ProcessInfo.processInfo.systemUptime-start
+        guard self.held==code,self.owner==front?.processIdentifier,elapsed<12 else {return}
+        let before=ProcessInfo.processInfo.systemUptime
+        if elapsed>delay {f()}
+        let target=graded ? gradedInterval(interval,elapsed) : interval
+        if self.held==code {schedule(max(0.015,target-(ProcessInfo.processInfo.systemUptime-before)))}
       }
-      if Date().timeIntervalSince(start) > delay { f() }
     }
+    schedule(interval)
   }
 }

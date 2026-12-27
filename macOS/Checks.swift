@@ -2,6 +2,9 @@ import Cocoa
 
 func logicChecks() {
   checks04()
+  let gaps=[0.5,1.0,1.8,2.8].map {gradedInterval(0.13,$0)}
+  precondition(gaps[0]>gaps[1] && gaps[1]>gaps[2] && gaps[2]>gaps[3])
+  precondition(gradedInterval(0.06,3)==0.035)
   try! updateChecks()
   precondition(navigationInterval(0.3)==0.09 && navigationInterval(0.649)==0.09 && navigationInterval(0.65)==0.06 && navigationInterval(15)==nil)
   precondition(submitLabel("引导",false) && submitLabel("Steer",false) && !submitLabel("引导",true) && !submitLabel("停止",false) && !submitLabel("Next",false) && submitLabel("下一题",true))

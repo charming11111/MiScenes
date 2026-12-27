@@ -220,8 +220,12 @@ func verticalPosition(_ e: AXUIElement) -> CGFloat? {
     AXValueGetValue(a as! AXValue,.cgPoint,&p) else { return nil }
   return p.y
 }
+func gradedInterval(_ base:Double,_ elapsed:Double)->Double {
+  let scale:Double = elapsed<1 ? 1 : elapsed<1.8 ? 0.8 : elapsed<2.8 ? 0.65 : 0.50
+  return max(0.035,base*scale)
+}
 func navigationInterval(_ elapsed:Double)->Double? {
-  elapsed>=15 ? nil : elapsed<0.65 ? 0.09 : 0.06
+  elapsed>=15 ? nil : elapsed<0.65 ? 0.09 : gradedInterval(0.06,elapsed)
 }
 func submitLabel(_ name:String,_ card:Bool)->Bool {
   ["发送","发送消息","Send","Send message"].contains(name) ||
