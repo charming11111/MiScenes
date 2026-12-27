@@ -46,7 +46,7 @@ internal static partial class MicApps {
             var tabs=new TabControl{Bounds=new Rectangle(18,65,762,484)};
             var app=new TabPage("  应用与听写  "){BackColor=Color.White};
             var diag=new TabPage("  设备诊断与收音  "){BackColor=Color.White};
-            tabs.TabPages.Add(app);tabs.TabPages.Add(diag);f.Controls.Add(tabs);
+            tabs.TabPages.Add(app);tabs.TabPages.Add(diag);VoicePrivacy.AddPage(tabs);f.Controls.Add(tabs);
             LabelAt(app,"选择应用",18,8,210,30);
             var list=new ListBox{Bounds=new Rectangle(18,45,218,315),IntegralHeight=false,BorderStyle=BorderStyle.FixedSingle};
             app.Controls.Add(list);

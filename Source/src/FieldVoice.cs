@@ -127,8 +127,35 @@ partial class MiVoice {
         }
         return false;
     }
-    static void FieldEscape(IntPtr h,string id){
-        if(SameField(h,id))SendInput(2,new[]{new KeyInput{type=1,key=27},new KeyInput{type=1,key=27,flags=2}},40);
+    // UI Automation can transiently lose focus as the voice typing panel opens.
+    static bool WaitField(IntPtr h,string id,int ms){
+        var timer=Stopwatch.StartNew();
+        do{
+            if(GetForegroundWindow()!=h)return false;
+            if(SameField(h,id))return true;
+            Thread.Sleep(30);
+        }while(timer.ElapsedMilliseconds<ms);
+        return false;
+    }
+    static bool FieldEscape(IntPtr h,string id){
+        return WaitField(h,id,180)&&GetForegroundWindow()==h&&
+            SendInput(2,new[]{new KeyInput{type=1,key=27},new KeyInput{type=1,key=27,flags=2}},40)==2;
+    }
+    static bool StopTyping(IntPtr h,string id,MMDeviceEnumerator en,bool pc,bool opened){
+        try{
+            // Only retry while Windows is still recording from this session's cable.
+            bool sent=(pc||opened)&&FieldEscape(h,id);
+            Thread.Sleep(240);
+            if(pc)return sent;
+            if(!CableListening(en))return true;
+            Thread.Sleep(300);
+            if(!CableListening(en))return true;
+            bool retry=FieldEscape(h,id);
+            if(retry)Thread.Sleep(350);
+            bool stopped=!CableListening(en);
+            SearchReport("field close retry="+retry+" stopped="+stopped);
+            return stopped;
+        }catch(Exception ex){SearchReport("field close error="+ex.GetType().Name);return false;}
     }
     static int CheckFieldAudio(){
         using(var en=new MMDeviceEnumerator()){
@@ -257,26 +284,31 @@ partial class MiVoice {
                 int rc=stream.Open(true,true);if(rc!=0)return rc;
             }
             using(var language=new SearchLanguage(h)){
-                if(!SameField(h,id)||released.WaitOne(0)){if(qq)SearchReport("qq focus changed or released");return 16;}
+                if(!WaitField(h,id,180)||released.WaitOne(0)){if(qq)SearchReport("qq focus changed or released");return 16;}
+                // Do not toggle off a pre-existing Win+H recording.
+                if(!pc&&CableListening(en)){SearchReport("field busy before Win+H");return 17;}
                 // Windows plays its own cues. Only background sessions are muted.
-                if(!SameField(h,id)||!Chord(72,false)){if(qq)SearchReport("qq dictation shortcut failed");return 16;}
+                if(!WaitField(h,id,180)||!Chord(72,false)){if(qq)SearchReport("qq dictation shortcut failed");return 16;}
                 int result=59;
+                bool opened=false,stopped=false;
                 try {
                     var clock=Stopwatch.StartNew();
                     if(!pc){
-                        bool active=false;
-                        while(clock.ElapsedMilliseconds<3000&&SameField(h,id)){
-                            if(CableListening(en)){active=true;break;}
+
+                        while(clock.ElapsedMilliseconds<3000&&WaitField(h,id,180)){
+                            if(CableListening(en)){opened=true;break;}
                             Thread.Sleep(90);
                         }
-                        if(!active)return 54;
+                        if(!opened){SearchReport("field capture unavailable");return GetForegroundWindow()==h?54:2;}
                         Thread.Sleep(250);
-                        if(!SameField(h,id))return 2;
+                        if(!WaitField(h,id,180)){SearchReport("field focus lost");return 2;}
                         stream.Invoked();
                     }
                     if(!pc)stream.Play();
                     while(!released.WaitOne(60)){
-                        if(clock.ElapsedMilliseconds>60000||!SameField(h,id))return 2;
+                        if(clock.ElapsedMilliseconds>60000||!WaitField(h,id,180)){
+                            SearchReport("field capture target lost or timed out");return 2;
+                        }
                     }
                     if(!pc){
                         if(!stream.Drain())return 12;
@@ -287,9 +319,12 @@ partial class MiVoice {
                     string last=readDraft==null?initial:original;
                     long lastChange=0;
                     while(tail.ElapsedMilliseconds<(readDraft==null?2250:5000)){
-                        if(!SameField(h,id))return 2;
+                        if(!WaitField(h,id,180)){SearchReport("field focus lost");return 2;}
                         if(readDraft!=null){
-                            string now=readDraft();
+                            string now;
+                            try{now=readDraft();}
+                            catch(ElementNotAvailableException){SearchReport("codex editor replaced");return 2;}
+                            if(now==null){SearchReport("codex draft unreadable");return 16;}
                             if(now!=last){last=now;lastChange=tail.ElapsedMilliseconds;}
                             if(DraftReady(original,last,tail.ElapsedMilliseconds,lastChange))break;
                         }else if(submit&&value!=null){
@@ -306,14 +341,10 @@ partial class MiVoice {
                         if(!stable)result=55;
                     }else if(submit&&value!=null)result=String.IsNullOrWhiteSpace(last)||last==initial?55:14;
                 } finally {
-                    // Close before restoring the input language. Never press Win+H a second time.
-                    FieldEscape(h,id);
-                    Thread.Sleep(240);
+                    stopped=StopTyping(h,id,en,pc,opened);
+                    if(!stopped)SearchReport("field close unconfirmed");
                 }
-                if(!pc&&CableListening(en)){
-                    Thread.Sleep(350);
-                    if(CableListening(en))return 17;
-                }
+                if(!stopped)return 17;
                 return result;
             }
         }

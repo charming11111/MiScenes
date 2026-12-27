@@ -520,7 +520,7 @@ impl Canvas {
             self.action(v,313,[244,377,310,48],"GitHub 项目主页","@\u{e8a7}",false);
             self.action(v,314,[569,377,310,48],"问题反馈","@\u{e939}",false);
             self.action(v,316,[244,435,310,48],"个人非商业使用许可","@\u{e8a5}",false);
-            self.action(v,315,[569,435,310,48],"第三方组件与授权","@\u{e943}",false);
+            self.action(v,315,[569,435,310,48],"隐私与第三方声明","@\u{e943}",false);
             self.label([244,502,635,36],"© 2026 charming清风  ·  charming11111",13,false,SOFT,true);
             return;
         }

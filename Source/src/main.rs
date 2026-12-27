@@ -1234,6 +1234,25 @@ impl App {
             _=>None,
         }
     }
+    fn voice_authorized(&mut self)->bool {
+        use std::os::windows::process::CommandExt;
+        if self.prefs.disable_voice {return false}
+        let Ok(local)=std::env::var("LOCALAPPDATA") else{return false};
+        let file=std::path::Path::new(&local).join("MiScenes").join("voice-consent-v1.txt");
+        match fs::read_to_string(file) {
+            Ok(value) if value=="allow" => true,
+            Ok(value) if value=="deny" => {
+                unsafe{self.text(18,"语音授权已关闭 · 请在语音中心的隐私页开启");}
+                false
+            }
+            _ => {
+                // Never arm the audio pipe for the gesture that opened the prompt.
+                let _=std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
+                    .arg("--consent").creation_flags(0x08000000).spawn();
+                false
+            }
+        }
+    }
     fn remote_allowed(&self)->bool{self.voice_mode().is_some()}
     fn use_stream(&self)->bool{
         if self.c.uniform{return false}
@@ -1525,6 +1544,7 @@ impl App {
             let Ok(path) = std::env::current_exe() else {
                 return;
             };
+            if !sending && !deleting && !self.voice_authorized(){return;}
             let remote_hold = !sending && !deleting && self.remote_allowed();
             let Ok(mut child) = std::process::Command::new(path.with_file_name("MiVoice.exe"))
                 .env("MI_CODEX_WINDOWS",if self.prefs.codex_windows && !sending && !deleting {"1"}else{"0"})
@@ -2031,7 +2051,9 @@ impl App {
                 let search=self.c.auto && self.c.universal.enabled && self.blocked &&
                     self.ctx.window==target && shell_hold(&self.ctx.exe,5).is_some();
                 let field=self.field.running;
-                if field || search || self.use_stream() {
+                if (field || search || self.use_stream()) && !self.voice_authorized(){
+                    self.field_result(102);
+                } else if field || search || self.use_stream() {
                     if let Ok(mut child) =
                         std::process::Command::new(self.path.with_file_name("MiVoice.exe"))
                             .env("MI_CUES", if self.prefs.silent_mic { "0" } else { "1" })

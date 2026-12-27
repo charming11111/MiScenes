@@ -6,8 +6,8 @@ using System.IO.Compression;
 using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
-[assembly: AssemblyVersion("0.14.0.4")]
-[assembly: AssemblyInformationalVersion("0.14 Beta 4")]
+[assembly: AssemblyVersion("0.14.0.5")]
+[assembly: AssemblyInformationalVersion("0.14 Beta 5")]
 class Single {
     const string title="MiScenes";
     static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","MiScenes");
@@ -25,7 +25,7 @@ class Single {
 #else
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("files"))
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
-            foreach(var name in new[]{"App/MiScenes.exe","App/MiScenesUpdater.exe","App/MiVoice.exe","App/MiSbc.dll","App/MiAuthor.exe","App/NAudio.dll"}){
+            foreach(var name in new[]{"App/MiScenes.exe","App/MiScenesUpdater.exe","App/MiVoice.exe","App/MiSbc.dll","App/MiAuthor.exe","App/NAudio.dll","App/libsbc-NOTICE.txt","App/LICENSE.txt","App/NAudio-LICENSE.txt","App/libsbc-LICENSE.txt","Drivers/Quarbor/License"}){
                 var entry=zip.GetEntry(name);
                 if(entry==null||!File.Exists(FileAt(name)))return false;
                 using(var input=entry.Open())

@@ -2,7 +2,7 @@ MiScenes 个人非商业使用许可 1.0
 Copyright (c) 2026 charming11111
 https://github.com/charming11111/MiScenes
 
-本许可仅适用于作者拥有权利的 MiScenes 原创代码、资源和文档。
+本许可仅适用于作者拥有权利的 MiScenes 原创代码、资源和文档。明确标注其他许可的文件（包括 LGPL 授权的 MiSbc 封装）从其许可。
 1. 个人可出于非商业目的免费查看、学习、复制、运行和修改本软件。
 2. 可向其他个人免费分享原版或修改版的源码或程序。须保留作者署名、项目链接、版权声明和本许可全文，继续按相同条件提供。修改版还须明确标注修改者、日期和主要改动，不得冒充官方版本。
 3. 未经权利人另行书面授权，不得销售、收费分发、搭售、用于商业产品或服务、用于企业业务或其他商业目的。未明确授予的权利均保留。
@@ -12,7 +12,7 @@ https://github.com/charming11111/MiScenes
 
 MiScenes Personal Non-Commercial License 1.0
 
-This license covers only original MiScenes code, assets and documentation owned by the author.
+This license covers only original MiScenes code, assets and documentation owned by the author. Files with an explicit separate license, including the LGPL MiSbc wrapper, follow that license.
 1. Individuals may view, study, copy, run and modify the software free of charge for personal non-commercial purposes.
 2. Individuals may share original or modified source or binaries with other individuals free of charge under these same terms. Retain the author credit, project link, copyright notice and full license. Identify the modifier, date and significant changes. Do not present modified builds as official.
 3. Selling, paid distribution, commercial bundling, commercial products or services, business use and any other commercial use require separate prior written permission from the rights holder. All rights not expressly granted are reserved.

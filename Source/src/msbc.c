@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// MiScenes Windows wrapper, 2026-12-22. See App/libsbc-LICENSE.txt.
 // Thin ABI for BlueZ libsbc 2.2. A separate decoder lives for each hold.
 #include <stdlib.h>
 #include <stdint.h>

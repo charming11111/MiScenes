@@ -51,7 +51,7 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
 }
 fn shade(x: f32, y: f32, dark: bool) -> u32 {
     let dy = y - 299.;
-    let body = rounded(x, dy, 61., 196., 16.);
+    let body = rounded(x, dy, 60., 196., 30.);
     let grad = |value: f32| {
         let a = value.clamp(0., 241.) as u32;
         (a << 16) | ((a + 2) << 8) | (a + 5)
@@ -61,7 +61,7 @@ fn shade(x: f32, y: f32, dark: bool) -> u32 {
         if edge > 0. {
             return if dark { 0x0c101c } else { BG };
         }
-        let shadow = rounded(x - 2., dy - 6., 61., 196., 16.).max(0.);
+        let shadow = rounded(x - 2., dy - 6., 60., 196., 30.).max(0.);
         let glow = (-(x / 103.).powi(2) - ((y - 230.) / 144.).powi(2)).exp();
         let mut c = if dark {
             mix(0x10172d, 0x334eb4, glow)
@@ -261,13 +261,10 @@ impl Canvas {
                 );
             }
         }
-        // Recessed lower wordmark.
-        let ink = 0x101214;
-        self.rect([X - 11, 454, 16, 12], 3, ink);
-        self.rect([X - 11, 458, 16, 8], 0, ink);
-        self.rect([X - 8, 457, 10, 10], 1, 0x1e2124);
-        self.rect([X - 5, 459, 3, 7], 0, ink);
-        self.rect([X + 7, 454, 4, 12], 0, ink);
+        // Five-bar signal motif, unrelated to device branding.
+        for (i, height) in [6, 14, 22, 14, 6].into_iter().enumerate() {
+            self.rect([X - 16 + i as i32 * 7, 453 - height / 2, 4, height], 2, 0x738bd0);
+        }
     }
 }
 #[test]

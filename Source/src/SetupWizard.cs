@@ -111,6 +111,11 @@ partial class BindRemote {
             info=Add(new Label{BackColor=Color.FromArgb(31,44,66),Padding=new Padding(14,10,8,0)},30,62,620,100,"");
             details=Add(new Label(),30,181,620,124,"");
             link=Btn(30,330,185,"");action=Btn(229,330,215,"");
+            var notices=Btn(173,467,179,"隐私与第三方声明");
+            notices.Click+=(s,e)=>{
+                try{Process.Start(Path.Combine(Environment.SystemDirectory,"notepad.exe"),"\""+AppFile("libsbc-NOTICE.txt")+"\"");}
+                catch{MessageBox.Show("请查看安装目录 App 下的 libsbc-NOTICE.txt。");}
+            };
             refresh=Btn(30,467,132,"重新检测");prev=Btn(363,467,125,"上一步");next=Btn(500,467,150,"下一步");
             next.BackColor=Color.RoyalBlue;
             var m=LoadMap(AppFile("settings.json"));
@@ -134,8 +139,8 @@ partial class BindRemote {
             Action render=()=>{
                 title.Text=new[]{"01   /   蓝牙与遥控器","02   /   语音输入","03   /   使用偏好与验证"}[page];
                 details.Text=new[]{
-                    "小米 2717:32B8 · 0004 / 00A4，多台时按版本和地址选择\n打开蓝牙设置，按住主页＋菜单约 5 秒，添加遥控器。\n已配对请按方向键唤醒。修复前会显示目标设备，请核对后授权。\n首次使用须完成绑定。只用按键可以跳过虚拟声卡。",
-                    "遥控器收音需要普通播放端 CABLE Input 和录制端 CABLE Output。\n缺失时请从官网安装驱动，按安装器要求重启。无需启用 16ch。\n若 Windows 听写无声，在 Win + H 设置中选择 CABLE Output。\n自动修复仅在可用通道唯一时修正软件选择。",
+                    "小米 2717:32B8 · 0004 / 00A4，多台时按版本和地址选择\n打开蓝牙设置，按住主页＋菜单约 5 秒，添加遥控器。\n已配对请按方向键唤醒。修复前会显示目标设备，请核对后授权。\n驱动由 Quarbor 提供，免费原版分发。请先阅读下方声明。",
+                    "遥控器收音需要普通播放端 CABLE Input 和录制端 CABLE Output。\n缺失时请从官网安装驱动，按安装器要求重启。无需启用 16ch。\n若 Windows 听写无声，在 Win + H 设置中选择 CABLE Output。\n听写可能联网。仅需按键请选择下方「暂不开启语音」。",
                     "完成后在「入门」检查按键和电量，进入「语音中心」测试收音。\n实际按键、音质和 Windows 听写尚需实测。"
                 }[page];
                 mode.Visible=page==1;link.Visible=action.Visible=page!=2;

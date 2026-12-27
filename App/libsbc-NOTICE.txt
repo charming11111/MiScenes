@@ -1,4 +1,197 @@
+﻿MiScenes Windows 版 | 隐私与使用说明
+更新日期 2026-12-27    维护者 charming11111（charming清风）
+
+MiScenes 是独立、免费的个人非商业项目，公开源码。无需注册 MiScenes 账号。首次使用前，请先了解以下功能。只使用按键时，可在配置向导选“暂不开启语音”。查看本说明不表示同意第三方服务的条款。
+
+语音授权和清理
+首次触发语音只询问授权，不收音。同意后请重新按住话筒。点“否”仅取消本次，下次使用语音时会再次询问。主动撤回后不再自动弹窗，需在隐私页重新授权。同意或主动撤回的选择保存在 %LOCALAPPDATA%\MiScenes\voice-consent-v1.txt。拒绝不影响普通按键。「语音中心 → 隐私」可撤回或重新授权。撤回阻止后续录音，已有录音请先停止。清理功能在确认后仅删除列出的本地语音诊断文件，保留配置、授权选择、自定义短语、临时会话标识、备份及第三方记录。
+
+设备和操作
+配对及切换需要读取蓝牙设备名称、地址、版本、连接状态、按键报告和可用电量。绑定记录保存在本机。安装 Quarbor 驱动前请核对目标设备和权限提示，阅读 Drivers/Quarbor/License。无需语音时不必安装 VB-CABLE。
+场景识别、快捷键与语音确认会按需访问前台应用、窗口、控件、当前会话标识、编辑框内容或界面图像。模拟按键、粘贴和发送可能作用于当前窗口。只在有权操作的设备和应用使用，先核对焦点、草稿和发送对象。请勿在密码、支付或保密窗口测试。可以暂停映射或退出程序。
+
+语音和第三方服务
+遥控器收音经 MiSbc.dll 在内存解码，再通过虚拟声卡进入所选应用。使用电脑麦克风时，声音来自系统输入设备。录音及回放测试期间，附近人员的声音也可能被采集。请先取得相关人员同意。切换系统默认输入会影响其他程序，会议、直播或其他录音软件可能同时收到声音。
+MiScenes 的常规语音桥接不保存原始录音文件。Windows 听写、Codex 原生听写及其他输入法或应用可能将声音、文本和必要设备信息发送到其服务端，处理地点、保留期限和删除方式取决于所选服务。请先阅读对应隐私说明，不能接受时请关闭语音。停止后请确认系统录音指示已消失。关闭语音不会删除第三方已处理的数据。
+微软 https://privacy.microsoft.com/zh-cn/privacystatement
+OpenAI https://openai.com/policies/privacy-policy/
+
+联网与本地记录
+关于页默认定期向 GitHub 查询公开版本，用户确认升级后才下载更新。GitHub 及下载服务会收到 IP 地址、请求时间、请求路径和客户端信息。更新请求不附带录音、绑定资料或场景设置。可在设置中的“关于”关闭自动检查。外部网站、反馈和自定义动作由用户选择使用。
+本机配置目录通常是 %LOCALAPPDATA%\Programs\MiScenes\App，包含绑定、按键、场景、应用路径及语音偏好。上级 Backups 目录可能保留升级前副本。%LOCALAPPDATA%\MiScenes 可包含自定义短语、操作记录、诊断状态、时间、设备及音频统计。%TEMP% 中的 MiScenes-row- 和 MiScenes-voice- 文本文件可能包含会话和控件标识。配置和日志可能保留至覆盖或手动删除，卸载不保证清除全部记录。
+可在设置中更改偏好、停用更新和语音，或在 Windows 中管理麦克风权限。清理前先退出程序，按需备份，然后只删除上述目录中确认归属本软件的配置、日志、备份和临时文件。删除配置会重置偏好，可能需要重新绑定。驱动和虚拟声卡另行管理。第三方服务数据请向对应服务查询或申请删除。
+
+联系与反馈
+项目 https://github.com/charming11111/MiScenes
+可通过项目 Issues 提出隐私、权利或更正请求。Issues 是公开的，请只说明问题类型和版本，不要上传原始日志、录音、聊天内容、密钥、设备地址或未脱敏的截图。
+
+MiScenes | 第三方组件、品牌与授权
+
+本项目由 charming11111 独立维护，免费提供，不设收费版或付费解锁，不以驱动或遥控器捆绑销售。MiScenes 原创部分适用个人非商业使用许可，详见同目录 LICENSE.txt。第三方作品的权利仍归各自权利人，按各自许可使用及再分发。项目的非商业限制不缩减第三方许可证授予的权利。
+
+小米、Mi、Windows、Microsoft、Codex、OpenAI、微信、企业微信、腾讯视频、抖音等名称及标识归相应权利人所有。名称和设备示意图用于说明适配对象。项目与相关品牌无隶属关系，未声称获得官方认证、联合开发或背书。兼容性可能随系统、应用和固件版本变化。
+
+Quarbor Universal Keyboard Driver
+版权所有 © 2026 通化奇桦科技有限公司 Quarbor Logic Technologies Inc.
+本项目随包免费提供第三方驱动和安装程序，不主张其版权。该驱动采用独立的 Free Use / No Resale License。免费分享须保留原版、许可及原有版权声明。不得擅自修改或收费转售。商业分发、硬件捆绑和商业集成须事先取得权利人的书面许可。完整条款见安装目录 Drivers/Quarbor/License。授权咨询 business@quarbor.cn。
+参考分发来源 https://github.com/leowzz/axonkey/tree/main/vendor/QuarborUniversalKeyboardDriverInstaller
+
+外部软件与音效
+VB-CABLE 不随本软件提供，请自行从 https://vb-audio.com/Cable/ 获取并遵守厂商许可。Codex 和其他应用须另行安装。提示音由 MiScenes 合成，不读取或分发其他应用的音效文件。
+
+NAudio 1.10.0 采用 MIT 许可，详见同目录 NAudio-LICENSE.txt。安装程序使用 Inno Setup，简体中文翻译署名见 Distribution/ChineseSimplified.isl（Kira）。Rust 依赖的许可原文附后。
+
+MiSbc.dll | BlueZ libsbc 2.2 | LGPL-2.1-or-later
+本项目动态加载该库。完整许可见同目录 libsbc-LICENSE.txt。允许替换为接口兼容的修改版，并允许为调试此类修改进行必要的逆向工程。请在退出后替换 App/MiSbc.dll，升级可能覆盖本地替换。
+对应源码随同版本 GitHub Release 的 Source code 提供。下载与“关于”页版本一致的源码包，保留上游版权和许可。原始归档位于 Source/vendor/sbc-2.2.tar.xz，构建与改动见 Source/build-sbc.ps1，接口封装见 Source/src/msbc.c。该封装同样适用 LGPL-2.1-or-later。
+https://github.com/charming11111/MiScenes/releases
 MiSbc.dll uses BlueZ libsbc 2.2 (LGPL 2.1 or later, see libsbc-LICENSE.txt).
 Source: https://www.kernel.org/pub/linux/bluetooth/sbc-2.2.tar.xz
 MiScenes Windows port 2026-12-22: Clang field alignment, portable encoder primitives and mSBC wrapper.
 See Source/vendor/sbc-2.2.tar.xz, Source/build-sbc.ps1 and Source/src/msbc.c in the complete archive.
+
+MiScenes - Rust dependencies including build and target-specific crates.
+
+itoa 1.0.19 (LICENSE-MIT)
+proc-macro2 1.0.107 (LICENSE-MIT)
+quote 1.0.47 (LICENSE-MIT)
+serde 1.0.230 (LICENSE-MIT)
+serde_core 1.0.230 (LICENSE-MIT)
+serde_derive 1.0.230 (LICENSE-MIT)
+serde_json 1.0.157 (LICENSE-MIT)
+syn 2.0.119 (LICENSE-MIT)
+syn 3.0.10 (LICENSE-MIT)
+unicode-ident 1.0.27 (LICENSE-MIT)
+zmij 1.0.23 (LICENSE-MIT)
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+memchr 2.8.4 (LICENSE-MIT)
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+unicode-ident 1.0.27 (LICENSE-UNICODE)
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2023 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+
+windows 0.58.0 (license-mit)
+windows-core 0.58.0 (license-mit)
+windows-implement 0.58.0 (license-mit)
+windows-interface 0.58.0 (license-mit)
+windows-result 0.2.0 (license-mit)
+windows-strings 0.1.0 (license-mit)
+windows-sys 0.59.0 (license-mit)
+windows-targets 0.52.6 (license-mit)
+windows_aarch64_gnullvm 0.52.6 (license-mit)
+windows_aarch64_msvc 0.52.6 (license-mit)
+windows_i686_gnu 0.52.6 (license-mit)
+windows_i686_gnullvm 0.52.6 (license-mit)
+windows_i686_msvc 0.52.6 (license-mit)
+windows_x86_64_gnu 0.52.6 (license-mit)
+windows_x86_64_gnullvm 0.52.6 (license-mit)
+windows_x86_64_msvc 0.52.6 (license-mit)
+
+    MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE

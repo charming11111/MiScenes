@@ -1,4 +1,15 @@
-# MiScenes · 0.14 Beta 4
+# MiScenes · 0.14 Beta 5
+
+**免费使用 · 源码公开 · 个人非商业许可**
+MiScenes 独立开发，不收费、不捆绑销售。可按[项目许可](LICENSE)学习、修改和免费分享。第三方驱动、库与资源保留各自的授权条件。项目与所列品牌无隶属或官方合作关系。
+
+[隐私与使用说明](PRIVACY.txt) · [第三方声明和依赖许可](App/libsbc-NOTICE.txt) · [Quarbor 驱动许可](Drivers/Quarbor/License)
+
+Free for personal non-commercial use. Source available under the project license. Third-party licenses apply separately. Speech services may process audio online. Read the privacy notice before enabling voice input.
+
+**0.14 Beta 5** · 首次语音操作先确认，不采集本次语音。点“否”仅取消本次，下次使用时再询问。同意后请重新按住话筒。语音中心新增授权管理和诊断清理。改进 Codex 场景下 Windows 听写的焦点检查和异常退出处理，改用自制提示音和无品牌设备示意图。仅使用按键无需语音授权。
+
+**0.14 Beta 5** · Voice input now requires opt-in. Hold the microphone key again after approval. Manage consent and clear local diagnostic records in Voice Center. Improved Windows dictation focus and cleanup in Codex. Uses synthesized cues and an unbranded remote illustration.
 
 **0.14 Beta 4** · 运行中自动发现已配对且驱动就绪的 0004 和 00A4 遥控器。当前设备断开时，空闲后切换到可用设备。Codex 场景的 Windows 听写会等待草稿稳定。关于页发现新版本时显示绿色「立即升级」按钮。
 

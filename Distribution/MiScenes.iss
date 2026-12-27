@@ -1,10 +1,10 @@
 ﻿[Setup]
 AppId=MiScenes.Xiaomi.2717.32B8
 AppName=MiScenes
-AppVersion=0.14 Beta 4
-AppVerName=MiScenes 0.14 Beta 4
+AppVersion=0.14 Beta 5
+AppVerName=MiScenes 0.14 Beta 5
 UninstallDisplayName=MiScenes
-VersionInfoVersion=0.14.0.4
+VersionInfoVersion=0.14.0.5
 DefaultDirName={localappdata}\Programs\MiScenes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -13,7 +13,7 @@ ArchitecturesAllowed=x64
 MinVersion=10.0.17763
 WizardStyle=modern
 OutputDir=..
-OutputBaseFilename=MiScenes-Setup-0.14-beta.4-x64
+OutputBaseFilename=MiScenes-Setup-0.14-beta.5-x64
 SetupIconFile=..\App\MiScenes-Fluent.ico
 UninstallDisplayIcon={app}\App\MiScenes.exe
 Compression=lzma2
@@ -21,6 +21,7 @@ SolidCompression=yes
 CloseApplications=no
 RestartApplications=no
 AppMutex=Local\MiScenes_2717_32B8_v1
+InfoBeforeFile=..\PRIVACY.txt
 [Languages]
 Name: "zh"; MessagesFile: "ChineseSimplified.isl"
 [Tasks]

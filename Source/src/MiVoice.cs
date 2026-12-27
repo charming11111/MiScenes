@@ -558,14 +558,19 @@ partial class MiVoice {
         bool panel=popup;
         var conversation=Conversation(root);
         var id=RowId(edit);
-        if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(45);}
-        if(!SameField(h,id))return 16;
+        if(!edit.Current.HasKeyboardFocus)edit.SetFocus();
+        if(!WaitField(h,id,450)){SearchReport("codex editor focus timeout");return 16;}
         var before=DraftText(edit);
         if(before==null){SearchReport("codex windows unreadable editor");return 16;}
-        int result=FieldVoice(h,!remote,()=>DraftText(edit),before);
+        int result=FieldVoice(h,!remote,()=>{
+            var current=A.FocusedElement;
+            return current!=null && RowId(current)==id && !current.Current.IsPassword ? DraftText(current) : null;
+        },before);
         if(result!=59&&result!=14)return result;
         if(!SameField(h,id)||Conversation(root)!=conversation){SearchReport("codex windows target changed");return 2;}
-        var after=DraftText(edit);
+        var finalEditor=A.FocusedElement;
+        if(finalEditor==null||RowId(finalEditor)!=id||finalEditor.Current.IsPassword)return 2;
+        var after=DraftText(finalEditor);
         if(String.IsNullOrWhiteSpace(after)||after==before){SearchReport("codex windows draft lost");return 55;}
         System.IO.File.WriteAllLines(VoicePath(h),new[]{conversation,id});
         return panel?10:0;
@@ -787,6 +792,9 @@ partial class MiVoice {
     static ManualResetEvent released=new ManualResetEvent(false);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     static int Main(string[] args){
+        if(args.Length==1&&args[0]=="--consent")return VoicePrivacy.Prompt();
+        if(args.Length==1&&args[0]=="--privacy-test")return VoicePrivacy.SelfTest();
+        if(args.Length==2&&VoicePrivacy.Capture(args[1])&&!VoicePrivacy.Allowed())return 2;
         bool windowsCodex=args.Length==2&&(args[1]=="--remote"||args[1]=="--hold")&&Environment.GetEnvironmentVariable("MI_CODEX_WINDOWS")=="1";
         if(args.Length==1&&args[0]=="--environment"){
             int code=0;
@@ -870,12 +878,12 @@ partial class MiVoice {
         }
         if(args.Length==1&&args[0]=="--check-local-cues"){
             foreach(bool start in new[]{true,false}){
-                var pcm=MicTone.Samples(start,100,true);
-                var quiet=MicTone.Samples(start,0,true);
+                var pcm=MicTone.Wave(start,100);
+                var quiet=MicTone.Wave(start,0);
                 foreach(byte b in quiet)if(b!=0)return 1;
                 Console.WriteLine("{0} samples={1} {2}",start?"start":"end",pcm.Length/4,MicTone.Status);
             }
-            return MicTone.Status.Contains("original")?1:0;
+            return 0;
         }
         if(args.Length==1&&args[0]=="--test-cues"){
             if(MicTone.CueDrained(2200,2100,0)||MicTone.CueDrained(2200,-1,0)||

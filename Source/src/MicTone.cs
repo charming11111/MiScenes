@@ -15,55 +15,6 @@ internal static class MicTone {
         try{if(int.TryParse(File.ReadAllText(FileName),out v)&&v>=0&&v<=100)return v;}catch{}
         return 70;
     }
-    static readonly string StyleFile=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cue-style.txt");
-    static bool UseCodex(){
-        try{return File.ReadAllText(StyleFile).Trim()=="codex";}catch{return false;}
-    }
-    static string FindSounds(){
-        foreach(var p in System.Diagnostics.Process.GetProcessesByName("Codex")){
-            using(p)try{
-                string dir=Path.GetDirectoryName(p.MainModule.FileName);
-                foreach(var folder in new[]{Path.Combine(dir,"skydive"),Path.Combine(dir,"resources","skydive")}){
-                    if(File.Exists(Path.Combine(folder,"startUpdated.wav")) && File.Exists(Path.Combine(folder,"endUpdated.wav")))return folder;
-                }
-            }catch{}
-        }
-        return null;
-    }
-    public static byte[] Samples(bool start,int volume,bool codex){
-        if(codex)try{
-            string folder=FindSounds();
-            if(folder!=null)using(var wav=new WaveFileReader(Path.Combine(folder,start?"startUpdated.wav":"endUpdated.wav"))){
-                var fmt=wav.WaveFormat;
-                if(fmt.SampleRate==48000 && fmt.Channels==2 && fmt.BitsPerSample==16 &&
-                   (fmt.Encoding==WaveFormatEncoding.Pcm||fmt.Encoding==WaveFormatEncoding.Extensible) &&
-                   wav.Length>0 && wav.Length<=192000 && wav.Length%4==0){
-                    var data=new byte[(int)wav.Length];
-                    int offset=0;
-                    while(offset<data.Length){
-                        int n=wav.Read(data,offset,data.Length-offset);
-                        if(n<=0)throw new EndOfStreamException();
-                        offset+=n;
-                    }
-                    // The original end cue peaks early at ~220 Hz. Let the output
-                    // resume after muting, then compensate without clipping.
-                    int lead=start?0:48000*4*60/1000;
-                    var output=new byte[data.Length+lead];
-                    int peak=1;
-                    for(int i=0;i<data.Length;i+=2)peak=Math.Max(peak,Math.Abs((int)BitConverter.ToInt16(data,i)));
-                    double gain=Math.Min(start?1.0:1.18,32000.0/peak)*volume/100.0;
-                    for(int i=0;i<data.Length;i+=2){
-                        int v=(int)Math.Round(BitConverter.ToInt16(data,i)*gain);
-                        output[lead+i]=(byte)v;output[lead+i+1]=(byte)(v>>8);
-                    }
-                    Status+=start?" codex":" codex-end+1.4";
-                    return output;
-                }
-            }
-        }catch{}
-        Status+=" original";
-        return Wave(start,volume);
-    }
     public static void Edit(){
         System.Windows.Forms.Application.EnableVisualStyles();
         using(var f=new Form{Text="遥控器麦克风 · 提示音音量",StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ClientSize=new Size(418,254),Font=new Font("Microsoft YaHei UI",10),BackColor=Color.White}){
@@ -71,18 +22,18 @@ internal static class MicTone {
             var bar=new TrackBar{Bounds=new Rectangle(15,54,388,48),Minimum=0,Maximum=100,TickFrequency=10,LargeChange=10,Value=Volume()};
             Action update=()=>{label.Text="提示音音量     "+bar.Value+" %";};
             bar.ValueChanged+=(s,e)=>update();update();
-            var style=new CheckBox{Text="使用本机 Codex 的开始和结束音效",Bounds=new Rectangle(22,99,382,34),Checked=UseCodex()};
-            var note=new Label{Bounds=new Rectangle(22,140,390,45),Text="找不到音效时使用原提示音。系统静音时不播放。",ForeColor=Color.SlateGray};
+            var style=new Label{Text="MiScenes 合成提示音 · 开始升调，结束降调",Bounds=new Rectangle(22,99,382,34)};
+            var note=new Label{Bounds=new Rectangle(22,140,390,45),Text="仅使用应用内置合成音，系统静音时不播放。",ForeColor=Color.SlateGray};
             var preview=new Button{Text="试听两声",Bounds=new Rectangle(22,195,110,38)};
             var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(195,195,94,38)};
             var save=new Button{Text="保存",Bounds=new Rectangle(299,195,94,38),BackColor=Color.RoyalBlue,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
             preview.Click+=(s,e)=>{
                 Environment.SetEnvironmentVariable("MI_CUES","1");
-                Play(true,bar.Value,style.Checked);Thread.Sleep(225);Play(false,bar.Value,style.Checked);
+                Play(true,bar.Value);Thread.Sleep(225);Play(false,bar.Value);
             };
             save.Click+=(s,e)=>{
                 try{
-                    File.WriteAllText(StyleFile,style.Checked?"codex":"original");File.WriteAllText(FileName,bar.Value.ToString());f.Close();
+                    File.WriteAllText(FileName,bar.Value.ToString());f.Close();
                 }catch(Exception ex){MessageBox.Show(ex.Message);}
             };
             f.Controls.AddRange(new Control[]{label,bar,style,note,preview,cancel,save});f.CancelButton=cancel;f.ShowDialog();
@@ -103,7 +54,7 @@ internal static class MicTone {
         try{
             int volume=Volume();
             if(volume==0)return 1;
-            bool local=UseCodex();
+            Status+=" synthesized";
             using(var e=new MMDeviceEnumerator())
             using(var d=e.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia))
             using(var player=new WasapiOut(d,AudioClientShareMode.Shared,false,40)){
@@ -115,7 +66,7 @@ internal static class MicTone {
                 player.Play();
                 var warm=System.Diagnostics.Stopwatch.StartNew();
                 Status+=" fullCue=4 volume="+volume;
-                byte[] first=Samples(true,volume,local),last=Samples(false,volume,local);
+                byte[] first=Wave(true,volume),last=Wave(false,volume);
                 foreach(bool start in new[]{true,false}){
                     if(Console.ReadLine()!=(start?"up":"down"))return 1;
                     using(var current=e.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia))
@@ -238,7 +189,7 @@ internal static class MicTone {
             Status+=" noSession";
         }catch(Exception ex){Status+=" duck="+ex.GetType().Name;}
     }
-    public static bool Play(bool start,int volume=-1,bool? codex=null){
+    public static bool Play(bool start,int volume=-1){
         if(volume<0)volume=Volume();
         if(volume==0){Status="zero";return false;}
         if(Environment.GetEnvironmentVariable("MI_CUES")!="1"){Status="off";return false;}
@@ -246,7 +197,7 @@ internal static class MicTone {
             using(var e=new MMDeviceEnumerator())
             using(var d=e.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia)){
                 if(d.FriendlyName.IndexOf("VB-Audio",StringComparison.OrdinalIgnoreCase)>=0||d.AudioEndpointVolume.Mute){Status+=" muted";return false;}
-                using(var bytes=new MemoryStream(Samples(start,volume,codex??UseCodex())))
+                using(var bytes=new MemoryStream(Wave(start,volume)))
                 using(var src=new RawSourceWaveStream(bytes,new WaveFormat(48000,16,2)))
                 using(var player=new WasapiOut(d,AudioClientShareMode.Shared,false,40)){
                     player.Init(src);
