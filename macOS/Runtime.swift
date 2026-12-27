@@ -192,6 +192,7 @@ extension Controller {
     let a=config.builtIn(s,i,g)
     let id=front?.bundleIdentifier ?? ""
     if [7,8].contains(scene(0,id)) && a==22 {return}
+    if !simulation && [12,13].contains(s) && [1,4,5,25].contains(a) && episodeAction(a) {return}
     if let pair=winStrokes[a] {
       if a==25 && ![11,12,13].contains(s) {stroke((3,[.maskControl,.maskCommand]))}
       else if !protectedStroke(id,pair.0) {stroke(pair)}
@@ -284,7 +285,8 @@ extension Controller {
           } else {
             waiting = code
             let pid = owner
-            tap = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
+            let gap:TimeInterval = i==4 && [11,12,13].contains(s) && config.builtIn(s,i,1)==25 ? 0.42 : 0.3
+            tap = Timer.scheduledTimer(withTimeInterval: gap, repeats: false) { _ in
               self.waiting = nil
               if pid == front?.processIdentifier { self.performKey(i, s, 0) }
             }
@@ -332,6 +334,8 @@ extension Controller {
       tap?.invalidate()
       self.waiting = nil
     }
+    if waiting==code && owner==front?.processIdentifier {tap?.invalidate()}
+    else if waiting != nil {tap?.invalidate();waiting=nil}
     held = code
     owner = front?.processIdentifier
     didHold = false
@@ -385,10 +389,33 @@ extension Controller {
     if i != 4 { draftUntil = .distantPast }
     let first=config.builtIn(s,i,0)
     let pageScroll = i<2 && [3,4].contains(s) && [11,12].contains(first) && !config.uses(s,i,1) && !config.uses(s,i,2)
+    let videoScroll = s==13 && i<2 && first==2+i && !config.uses(s,i,1) && !config.uses(s,i,2)
+    if videoScroll {
+      didHold=true
+      performKey(i,s,0)
+      timer=Timer.scheduledTimer(withTimeInterval:0.38,repeats:false){_ in
+        guard self.held==code,self.owner==front?.processIdentifier else {return}
+        let scroll = { if !simulation {self.scrollVideoPage(i==0)} }
+        scroll()
+        self.repeatKey(0.115,delay:0,scroll)
+      }
+      return
+    }
+    let seek = [11,12,13].contains(s) && [4,5].contains(first) && config.builtIn(s,i,2)==first
+    if seek && !config.uses(s,i,1) {
+      didHold=true
+      performKey(i,s,0)
+      timer=Timer.scheduledTimer(withTimeInterval:0.45,repeats:false){_ in
+        guard self.held==code,self.owner==front?.processIdentifier else {return}
+        self.performKey(i,s,2)
+        self.repeatKey(videoRepeat(s),delay:0){self.performKey(i,s,2)}
+      }
+      return
+    }
     deferred = pageScroll || config.uses(s,i,1) || config.uses(s,i,2)
     if isCodex(appID) && [4,5].contains(i) {deferred=false}
     if deferred {
-      timer=Timer.scheduledTimer(withTimeInterval:pageScroll ? 0.30 : 0.60,repeats:false){ _ in
+      timer=Timer.scheduledTimer(withTimeInterval:pageScroll ? 0.30 : (seek ? 0.45 : 0.60),repeats:false){ _ in
         guard self.owner==front?.processIdentifier,self.held==code else {return}
         self.didHold=true;self.tap?.invalidate();self.waiting=nil
         if pageScroll {
@@ -398,7 +425,7 @@ extension Controller {
         } else {
           self.performKey(i,s,2)
           if [4,5].contains(first) && config.builtIn(s,i,2)==first {
-            self.repeatKey(0.13,delay:0){self.performKey(i,s,2)}
+            self.repeatKey(seek ? videoRepeat(s) : 0.13,delay:0){self.performKey(i,s,2)}
           }
         }
       }
