@@ -317,6 +317,9 @@ impl Gesture {
         }
         None
     }
+    pub fn video_input(&mut self,t:u64,edge:Option<bool>,k:usize)->Option<usize>{
+        self.nav_input(t,edge,20+k).map(|a|if edge==Some(true){2+k}else{a})
+    }
     pub fn nav_input(&mut self,t:u64,edge:Option<bool>,action:usize)->Option<usize>{
         match edge{
             Some(false)=>*self=Self::default(),
@@ -344,6 +347,9 @@ impl Gesture {
         a: [usize; 3],
         volume: bool,
     ) -> Option<usize> {
+        self.input_with_seek_gap(t,edge,a,volume,300)
+    }
+    pub fn input_with_seek_gap(&mut self,t:u64,edge:Option<bool>,a:[usize;3],volume:bool,seek_gap:u64)->Option<usize>{
         if matches!(a, [2..=5 | 30 | 31, 0, 0]) {
             match edge {
                 Some(false) => *self = Self::default(),
@@ -386,7 +392,7 @@ impl Gesture {
                 if edge.is_none() && self.repeat_at.is_some_and(|n| t >= n) {
                     self.pending = None;
                     self.held = true;
-                    self.repeat_at = Some(t + repeat_ms(300));
+                    self.repeat_at = Some(t + repeat_ms(seek_gap));
                     return Some(a[0]);
                 }
             }
@@ -436,7 +442,7 @@ impl Gesture {
                 self.pending = None;
                 out = Some(a[2]);
             }
-        } else if self.pending.is_some_and(|x| t - x >= double_ms()) {
+        } else if self.pending.is_some_and(|x| t - x >= if a==[1,25,0] && double_ms()==300 {420}else{double_ms()}) {
             self.pending = None;
             out = Some(a[0]);
         }
@@ -916,5 +922,50 @@ fn scroll_follows_selection_and_preserves_mode() {
         c.choose_scene(1);
         assert_eq!(c.selected, 1);
         assert_eq!(c.auto, auto);
+    }
+}
+
+#[test]
+fn video_tap_then_continuous_scroll(){
+    for k in 0..2{
+        let mut g=Gesture::default();
+        assert_eq!(g.video_input(0,Some(true),k),Some(2+k));
+        assert_eq!(g.video_input(100,Some(false),k),None);
+        assert_eq!(g.video_input(500,None,k),None);
+        assert_eq!(g.video_input(600,Some(true),k),Some(2+k));
+        assert_eq!(g.video_input(979,None,k),None);
+        assert_eq!(g.video_input(980,None,k),Some(20+k));
+        assert_eq!(g.video_input(1200,None,k),Some(20+k));
+        assert_eq!(g.video_input(1210,Some(false),k),None);
+        assert_eq!(g.video_input(1800,None,k),None);
+    }
+}
+
+#[test]
+fn video_double_ok(){
+    let mut g=Gesture::default();
+    let keys=[1,25,0];
+    for (t,e) in [(0,Some(true)),(90,Some(false)),(410,None),(470,Some(true))]{
+        assert_eq!(g.input(t,e,keys,false),None);
+    }
+    assert_eq!(g.input(550,Some(false),keys,false),Some(25));
+    assert_eq!(g.input(1000,None,keys,false),None);
+}
+
+#[test]
+fn video_seek_hold_and_release(){
+    for action in [4,5] {
+        for (double,gap) in [(0,240),(0,300),(action+12,300)] {
+            let mut g=Gesture::default();
+            let mut fire=|t,edge|g.input_with_seek_gap(t,edge,[action,double,action],false,gap);
+            assert_eq!(fire(0,Some(true)),(double==0).then_some(action));
+            assert_eq!(fire(449,None),None);
+            assert_eq!(fire(450,None),Some(action));
+            assert_eq!(fire(450+gap-1,None),None);
+            assert_eq!(fire(450+gap,None),Some(action));
+            assert_eq!(fire(450+2*gap,None),Some(action));
+            assert_eq!(fire(451+2*gap,Some(false)),None);
+            assert_eq!(fire(1800,None),None);
+        }
     }
 }

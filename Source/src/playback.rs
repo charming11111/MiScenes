@@ -1,3 +1,4 @@
+use windows_sys::Win32::UI::HiDpi::*;
 // Only query media metadata for a foreground site with an explicit playing rule.
 // Keep no titles in the cache, files or logs.
 use super::*;
@@ -354,5 +355,102 @@ fn browser_regression() {
             assert_eq!(c.target(&ctx), Some(c.selected));
             c.auto = true;
         }
+    }
+}
+
+fn seek_fraction(text:&str,forward:bool)->Option<f64>{
+    fn seconds(t:&str)->Option<i64>{
+        let mut parts=t.trim().split(':');
+        let m=parts.next()?.parse::<i64>().ok()?;
+        let s=parts.next()?.parse::<i64>().ok()?;
+        (parts.next().is_none() && (0..6000).contains(&m) && (0..60).contains(&s)).then_some(m*60+s)
+    }
+    let (cur,total)=text.split_once('/')?;
+    let (cur,total)=(seconds(cur)?,seconds(total)?);
+    if total<2 || cur>total{return None}
+    Some((cur+if forward{10}else{-10}).clamp(0,total-1) as f64/total as f64)
+}
+#[test]
+fn seek_bounds(){
+    assert_eq!(seek_fraction("00:05 / 01:00",false),Some(0.));
+    assert_eq!(seek_fraction("00:55 / 01:00",true),Some(59./60.));
+    assert_eq!(seek_fraction("00:00 / 00:00",true),None);
+}
+// Use the player frame's own controls, even when the outer document has focus.
+unsafe fn episode_button(hwnd:usize, action:usize, invoke:bool)->windows::core::Result<bool>{
+    use windows::{core::VARIANT,Win32::{System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},UI::Accessibility::*}};
+    let ui:IUIAutomation=CoCreateInstance(&CUIAutomation,None,CLSCTX_INPROC_SERVER)?;
+    let root=ui.ElementFromHandle(windows::Win32::Foundation::HWND(hwnd as _))?;
+    let docs=ui.CreatePropertyCondition(UIA_ControlTypePropertyId,&VARIANT::from(UIA_DocumentControlTypeId.0))?;
+    let page=root.FindFirst(TreeScope_Descendants,&docs)?;
+    if !page.CurrentName()?.to_string().ends_with("-动漫巴士"){return Ok(false)}
+    let frames=page.FindAll(TreeScope_Descendants,&docs)?;
+    for i in 0..frames.Length()?.min(12){
+        let frame=frames.GetElement(i)?;
+        if frame.CurrentName()?.to_string()!="正在播放"{continue}
+        if matches!(action,4|5){
+            let class=ui.CreatePropertyCondition(UIA_ClassNamePropertyId,&VARIANT::from("art-progress"))?;
+            let bar=frame.FindFirst(TreeScope_Descendants,&class)?;
+            let texts=frame.FindAll(TreeScope_Descendants,&ui.CreatePropertyCondition(UIA_ControlTypePropertyId,&VARIANT::from(UIA_TextControlTypeId.0))?)?;
+            for j in 0..texts.Length()?.min(32){
+                let Some(f)=seek_fraction(&texts.GetElement(j)?.CurrentName()?.to_string(),action==5) else{continue};
+                let b=bar.CurrentBoundingRectangle()?;
+                let outer=frame.CurrentBoundingRectangle()?;
+                if b.right-b.left<120 || b.bottom<=b.top || b.left<outer.left || b.right>outer.right || b.top<outer.top || b.bottom>outer.bottom{return Ok(false)}
+                if !invoke{return Ok(true)}
+                let p=POINT{x:(b.left+((b.right-b.left) as f64*f).round() as i32).clamp(b.left+1,b.right-1),y:(b.top+b.bottom)/2};
+                let mut old=zeroed();
+                let safe=||GetForegroundWindow() as usize==hwnd && GetAncestor(WindowFromPoint(p),GA_ROOT) as usize==hwnd
+                    && center::site(&smart::window_title(hwnd as _))==Some(("动漫巴士",4))
+                    && [1,2,4,16,17,18,91,92].iter().all(|&k|GetAsyncKeyState(k)>=0);
+                if !safe() || GetCursorPos(&mut old)==0 || SetCursorPos(p.x,p.y)==0{return Ok(false)}
+                std::thread::sleep(Duration::from_millis(40));
+                let still=||{let mut q=zeroed();GetCursorPos(&mut q)!=0 && q.x==p.x && q.y==p.y};
+                let hit=ui.ElementFromPoint(windows::Win32::Foundation::POINT{x:p.x,y:p.y}).and_then(|e|e.CurrentClassName()).is_ok_and(|c|c.to_string().starts_with("art-progress"));
+                let ok=hit && safe() && still() && pointer::send_mouse(MOUSEEVENTF_LEFTDOWN,0,0);
+                std::thread::sleep(Duration::from_millis(30));
+                if still(){SetCursorPos(old.x,old.y);}
+                return Ok(ok)
+            }
+            return Ok(false)
+        }
+        let labels:&[&str]=if action==1{&["暂停","播放"]}else{&["退出全屏","取消全屏","全屏"]};
+        for &label in labels{
+            let name=ui.CreatePropertyCondition(UIA_NamePropertyId,&VARIANT::from(label))?;
+            let Ok(button)=frame.FindFirst(TreeScope_Descendants,&name) else{continue};
+            let Ok(pattern)=button.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) else{continue};
+            if invoke {
+                if GetForegroundWindow() as usize!=hwnd || center::site(&smart::window_title(hwnd as _))!=Some(("动漫巴士",4)){return Ok(false)}
+                pattern.Invoke()?;
+            }
+            return Ok(true)
+        }
+    }
+    Ok(false)
+}
+pub(super) fn episode_control(hwnd:usize,action:usize){
+    std::thread::spawn(move||unsafe{
+        use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED};
+        static LOCK:Mutex<()>=Mutex::new(());
+        let Ok(_guard)=LOCK.try_lock() else{return};
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if CoInitializeEx(None,COINIT_MULTITHREADED).is_err(){return}
+        if !matches!(episode_button(hwnd,action,true),Ok(true)) && matches!(action,1|9) && GetForegroundWindow() as usize==hwnd
+            && center::site(&smart::window_title(hwnd as _))==Some(("动漫巴士",4)) && !input_guard::editing(hwnd){
+            if GetForegroundWindow() as usize==hwnd{send(action);}
+        }
+        CoUninitialize();
+    });
+}
+#[test]
+#[ignore]
+fn live_episode_controls(){
+    use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED};
+    let hwnd=std::env::var("MI_TEST_BROWSER").unwrap().parse().unwrap();
+    unsafe{
+        CoInitializeEx(None,COINIT_MULTITHREADED).ok().unwrap();
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        for action in [1,9,4,5]{assert!(episode_button(hwnd,action,false).unwrap());}
+        CoUninitialize();
     }
 }

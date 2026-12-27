@@ -6,7 +6,7 @@
 
 | 系统 | 版本 | 安装包 |
 | --- | --- | --- |
-| Windows x64 | 0.14 Beta 7 | [安装版](https://github.com/charming11111/MiScenes/releases/download/v0.14-beta.7/MiScenes-Setup-0.14-beta.7-x64.exe) · [单文件版](https://github.com/charming11111/MiScenes/releases/download/v0.14-beta.7/MiScenes-Single-0.14-beta.7-x64.exe) |
+| Windows x64 | 0.14 Beta 8 | [安装版](https://github.com/charming11111/MiScenes/releases/download/v0.14-beta.8/MiScenes-Setup-0.14-beta.8-x64.exe) · [单文件版](https://github.com/charming11111/MiScenes/releases/download/v0.14-beta.8/MiScenes-Single-0.14-beta.8-x64.exe) |
 | macOS · Apple 芯片 | 0.4.5 预览版 | [下载 arm64 DMG](https://github.com/charming11111/MiScenes/releases/download/mac-v0.4.5/MiScenes-0.4.5-arm64.dmg) |
 | macOS · Intel | 0.4.5 预览版 | [下载 x86_64 DMG](https://github.com/charming11111/MiScenes/releases/download/mac-v0.4.5/MiScenes-0.4.5-x86_64.dmg) |
 

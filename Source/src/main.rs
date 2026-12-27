@@ -1653,9 +1653,15 @@ impl App {
             });
             return;
         }
+        if self.direct && self.c.auto && self.ctx.window==fg as usize
+            && self.ctx.site==Some("动漫巴士") && matches!(self.c.scenes[self.c.selected].kind,Some(1|4))
+            && self.c.global[idx]==[0;3] && ((idx==4 && matches!(a,1|9)) || (matches!(idx,2|3) && matches!(a,4|5))) {
+            playback::episode_control(fg as usize,a);
+            return;
+        }
         let chat = self.direct
             && ((self.c.scenes[self.c.selected].kind == Some(9) && matches!(idx,9|10))
-                || (idx<2 && model::repeat_wheel(self.effective(idx))))
+                || (idx<2 && (model::repeat_wheel(self.effective(idx)) || self.video_scroll(idx,self.effective(idx)))))
             && matches!(a, 20 | 21);
         if douyin && self.author_busy && matches!(a, 20 | 21) {
             return;
@@ -1706,8 +1712,17 @@ impl App {
             && (self.c.page_hold(k,keys) || (self.c.scenes[self.c.selected].kind==Some(universal::GENERAL)
                 && keys==[2+k,0,0] && self.c.scenes[self.c.selected].policy[k]==[0;3]))
     }
+    fn video_scroll(&self,k:usize,keys:[usize;3])->bool{
+        k<2 && self.c.auto && !self.ctx.fullscreen && self.ctx.kind==Some(4)
+            && smart::role(&self.ctx.exe,"",false)==Some(2)
+            && self.c.scenes[self.c.selected].kind==Some(4)
+            && self.c.global[k]==[0;3] && self.c.scenes[self.c.selected].policy[k]==[0;3]
+            && keys==[2+k,0,0]
+    }
     fn navigation(&mut self,k:usize,keys:[usize;3],t:u64,edge:Option<bool>)->Option<usize>{
-        if self.c.page_hold(k,keys) || self.notepad_page(k,keys) {
+        if self.video_scroll(k,keys) {
+            self.g[k].video_input(t,edge,k)
+        } else if self.c.page_hold(k,keys) || self.notepad_page(k,keys) {
             self.g[k].page_input(t,edge,k)
         } else {
             self.g[k].nav_input(t,edge,keys[0])
@@ -1970,7 +1985,7 @@ impl App {
             }
             return;
         }
-        if self.direct && self.guard.is_none() && !self.blocked && self.c.nav_repeat(idx,a) {
+        if self.direct && self.guard.is_none() && !self.blocked && (self.c.nav_repeat(idx,a)||self.video_scroll(idx,a)) {
             let now=self.clock.elapsed().as_millis() as u64;
             if let Some(action)=self.navigation(idx,a,now,Some(down)){self.act(action,idx);}
             if down{SetTimer(self.h,PULSE,25,None);}
@@ -2118,14 +2133,15 @@ impl App {
                 continue;
             }
             let keys=self.effective(i);
-            if self.direct && self.guard.is_none() && !self.blocked && self.c.nav_repeat(i,keys){
+            if self.direct && self.guard.is_none() && !self.blocked && (self.c.nav_repeat(i,keys)||self.video_scroll(i,keys)){
                 if !self.pressed.contains(&self.c.codes[i]){self.g[i]=Default::default();continue;}
                 if let Some(action)=self.navigation(i,keys,t,None){self.act(action,i);}
                 continue;
             }
-            if let Some(a) = self.g[i].input(
+            let seek_gap=if self.direct && matches!(i,2|3) && self.c.scenes[self.c.selected].kind==Some(0) {240}else{300};
+            if let Some(a) = self.g[i].input_with_seek_gap(
                 t,None,keys,
-                self.direct && matches!(i, 9 | 10),
+                self.direct && matches!(i, 9 | 10),seek_gap,
             ) {
                 if matches!(a, 30 | 31)
                     && self.direct

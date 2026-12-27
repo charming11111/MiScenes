@@ -27,12 +27,15 @@ fn message_scroll_area(){
     }
     assert!(message_point(240,160).is_none());
 }
-unsafe fn target(fg: HWND, video: bool, messages:bool) -> Option<POINT> {
+unsafe fn target(fg: HWND, video: bool, messages:bool, page:bool) -> Option<POINT> {
     let mut rect = zeroed();
     if fg.is_null() || IsIconic(fg) != 0 || GetClientRect(fg, &mut rect) == 0 {
         return None;
     }
-    let mut pt = if messages {message_point(rect.right,rect.bottom)?}else{point(rect.right, rect.bottom, video)?};
+    // Keep repeated scrolls outside the central video frame and its volume controls.
+    let mut pt = if page && rect.right>=400 && rect.bottom>=280 {
+        POINT{x:rect.right/20,y:rect.bottom*2/3}
+    } else if messages {message_point(rect.right,rect.bottom)?}else{point(rect.right, rect.bottom, video)?};
     if ClientToScreen(fg, &mut pt) == 0 || GetAncestor(WindowFromPoint(pt), GA_ROOT) != fg {
         return None;
     }
@@ -52,7 +55,7 @@ fn same(p: POINT, q: POINT) -> bool {
 }
 pub unsafe fn center() -> bool {
     let fg = GetForegroundWindow();
-    target(fg, false,false)
+    target(fg, false,false,false)
         .is_some_and(|p| !dragging() && GetForegroundWindow() == fg && SetCursorPos(p.x, p.y) != 0)
 }
 impl App {
@@ -74,7 +77,7 @@ impl App {
             return false;
         }
         let messages=chat && matches!(self.ctx.exe.as_str(),"weixin.exe"|"wxwork.exe");
-        let Some(at) = target(fg, !chat,messages) else {
+        let Some(at) = target(fg, !chat,messages,chat && self.ctx.kind==Some(4) && !self.ctx.fullscreen) else {
             return false;
         };
         let Some(here) = cursor() else { return false };
