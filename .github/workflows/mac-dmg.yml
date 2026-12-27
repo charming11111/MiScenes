@@ -1,0 +1,23 @@
+name: Package macOS disk images
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify published apps and create disk images
+        working-directory: macOS/packages/0.4.3
+        run: |
+          shasum -a 256 -c SHA256SUMS
+          bash ../../dmg.sh "$PWD" 0.4.3
+      - name: Attach verified disk images to Beta 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload v0.14-beta.6 macOS/packages/0.4.3/*.dmg
