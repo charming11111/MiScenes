@@ -6,11 +6,11 @@
 
 | 系统 | 版本 | 安装包 |
 | --- | --- | --- |
-| Windows x64 | 0.14 Beta 8 | [安装版](https://github.com/charming11111/MiScenes/releases/download/v0.14-beta.8/MiScenes-Setup-0.14-beta.8-x64.exe) · [单文件版](https://github.com/charming11111/MiScenes/releases/download/v0.14-beta.8/MiScenes-Single-0.14-beta.8-x64.exe) |
+| Windows x64 | 0.14 Beta 9 | [安装版](https://github.com/charming11111/MiScenes/releases/download/v0.14-beta.9/MiScenes-Setup-0.14-beta.9-x64.exe) · [单文件版](https://github.com/charming11111/MiScenes/releases/download/v0.14-beta.9/MiScenes-Single-0.14-beta.9-x64.exe) |
 | macOS · Apple 芯片 | 0.4.5 预览版 | [下载 arm64 DMG](https://github.com/charming11111/MiScenes/releases/download/mac-v0.4.5/MiScenes-0.4.5-arm64.dmg) |
 | macOS · Intel | 0.4.5 预览版 | [下载 x86_64 DMG](https://github.com/charming11111/MiScenes/releases/download/mac-v0.4.5/MiScenes-0.4.5-x86_64.dmg) |
 
-[全部版本和更新记录](https://github.com/charming11111/MiScenes/releases) · 增量包由应用自动处理，无需单独下载。
+[Beta 9 长按加速说明](docs/Windows-0.14-Beta-9.md) · [全部版本和更新记录](https://github.com/charming11111/MiScenes/releases) · 增量包由应用自动处理，无需单独下载。
 
 ## 按应用切换操作
 

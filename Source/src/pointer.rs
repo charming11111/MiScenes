@@ -28,7 +28,7 @@ impl Hold {
             return (true, 0);
         }
         if now >= self.next {
-            self.next = now + repeat_ms(125);
+            self.next = now + model::staged_ms(elapsed,[125,95,70,45]);
             return (false, if self.key == 9 { 20 } else { 21 });
         }
         (false, 0)

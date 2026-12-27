@@ -2138,10 +2138,10 @@ impl App {
                 if let Some(action)=self.navigation(i,keys,t,None){self.act(action,i);}
                 continue;
             }
-            let seek_gap=if self.direct && matches!(i,2|3) && self.c.scenes[self.c.selected].kind==Some(0) {240}else{300};
-            if let Some(a) = self.g[i].input_with_seek_gap(
+            let accelerate=self.direct && matches!(i,2|3) && self.c.scenes[self.c.selected].kind==Some(0);
+            if let Some(a) = self.g[i].input_with_acceleration(
                 t,None,keys,
-                self.direct && matches!(i, 9 | 10),seek_gap,
+                self.direct && matches!(i, 9 | 10),accelerate,
             ) {
                 if matches!(a, 30 | 31)
                     && self.direct

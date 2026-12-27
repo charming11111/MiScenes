@@ -310,7 +310,7 @@ impl Gesture {
             None if self.repeat_at.is_some_and(|at|t>=at) => {
                 if t.saturating_sub(self.down?)>=15000 {*self=Self::default();return None;}
                 self.held=true;
-                self.repeat_at=Some(t+repeat_ms(65));
+                self.repeat_at=Some(t+staged_ms(t.saturating_sub(self.down?),[65,55,45,35]));
                 return Some(2+k);
             }
             _=>{}
@@ -332,8 +332,13 @@ impl Gesture {
                 let elapsed=t.saturating_sub(self.down?);
                 if elapsed>=15000{*self=Self::default();return None;}
                 self.held=true;
-                let gap=match action{11|12=>370,20|21=>115,_ if elapsed<700=>105,_=>75};
-                self.repeat_at=Some(t+repeat_ms(gap));
+                let gap=match action{
+                    11|12=>staged_ms(elapsed,[370,300,230,180]),
+                    20|21=>staged_ms(elapsed,[115,90,65,45]),
+                    _ if elapsed<700=>repeat_ms(105),
+                    _=>staged_ms(elapsed,[75,60,48,35]),
+                };
+                self.repeat_at=Some(t+gap);
                 return Some(action);
             }
             _=>{}
@@ -347,9 +352,9 @@ impl Gesture {
         a: [usize; 3],
         volume: bool,
     ) -> Option<usize> {
-        self.input_with_seek_gap(t,edge,a,volume,300)
+        self.input_with_acceleration(t,edge,a,volume,false)
     }
-    pub fn input_with_seek_gap(&mut self,t:u64,edge:Option<bool>,a:[usize;3],volume:bool,seek_gap:u64)->Option<usize>{
+    pub fn input_with_acceleration(&mut self,t:u64,edge:Option<bool>,a:[usize;3],volume:bool,accelerate:bool)->Option<usize>{
         if matches!(a, [2..=5 | 30 | 31, 0, 0]) {
             match edge {
                 Some(false) => *self = Self::default(),
@@ -364,7 +369,7 @@ impl Gesture {
                         *self = Self::default();
                         return None;
                     }
-                    self.repeat_at = Some(t + repeat_ms(if elapsed < 650 { 90 } else { 60 }));
+                    self.repeat_at = Some(t + if elapsed<650 {repeat_ms(90)} else {staged_ms(elapsed,[60,52,44,35])});
                     return Some(a[0]);
                 }
                 _ => {}
@@ -392,7 +397,9 @@ impl Gesture {
                 if edge.is_none() && self.repeat_at.is_some_and(|n| t >= n) {
                     self.pending = None;
                     self.held = true;
-                    self.repeat_at = Some(t + repeat_ms(seek_gap));
+                    let gaps=if accelerate {[240,175,125,90]} else {[300,235,170,125]};
+                    let gap=staged_ms(t.saturating_sub(start),gaps).max(90);
+                    self.repeat_at=Some(t+gap);
                     return Some(a[0]);
                 }
             }
@@ -418,7 +425,7 @@ impl Gesture {
                     *self = Self::default();
                     return None;
                 }
-                self.repeat_at = Some(t + repeat_ms(if scroll { 125 } else { 165 }));
+                self.repeat_at = Some(t + if scroll {staged_ms(t.saturating_sub(self.down?),[125,95,70,45])} else {repeat_ms(165)});
                 return Some(a[0]);
             }
             _ => {}
@@ -624,6 +631,11 @@ fn voice_timing() {
 }
 pub fn hold_ms() -> u64 {
     [600, 480, 800][TIMING.get()[1]]
+}
+// Choose a bounded interval from the current press only. Never replay missed ticks.
+pub fn staged_ms(elapsed:u64, gaps:[u64;4])->u64 {
+    let stage=match elapsed {0..=999=>0,1000..=1799=>1,1800..=2799=>2,_=>3};
+    repeat_ms(gaps[stage]).max(35)
 }
 pub fn repeat_ms(base: u64) -> u64 {
     base * [100, 75, 130][TIMING.get()[2]] / 100
@@ -957,7 +969,7 @@ fn video_seek_hold_and_release(){
     for action in [4,5] {
         for (double,gap) in [(0,240),(0,300),(action+12,300)] {
             let mut g=Gesture::default();
-            let mut fire=|t,edge|g.input_with_seek_gap(t,edge,[action,double,action],false,gap);
+            let mut fire=|t,edge|g.input_with_acceleration(t,edge,[action,double,action],false,gap==240);
             assert_eq!(fire(0,Some(true)),(double==0).then_some(action));
             assert_eq!(fire(449,None),None);
             assert_eq!(fire(450,None),Some(action));
@@ -967,5 +979,43 @@ fn video_seek_hold_and_release(){
             assert_eq!(fire(451+2*gap,Some(false)),None);
             assert_eq!(fire(1800,None),None);
         }
+    }
+}
+
+#[test]
+fn douyin_accelerates_then_resets(){
+    for key in [4,5] {
+        let mut g=Gesture::default();
+        let mut press=|t,e|g.input_with_acceleration(t,e,[key,0,key],false,true);
+        assert_eq!(press(0,Some(true)),Some(key));
+        for (at,interval) in [(450,240),(1000,175),(1800,125),(2800,90)]{
+            assert_eq!(press(at,None),Some(key));
+            assert_eq!(press(at+interval-1,None),None);
+            assert_eq!(press(at+interval,None),Some(key));
+        }
+        assert_eq!(press(2900,Some(false)),None);
+        assert_eq!(press(3100,None),None);
+        assert_eq!(press(3200,Some(true)),Some(key));
+        assert_eq!(press(3650,None),Some(key));
+        assert_eq!(press(3889,None),None);
+        assert_eq!(press(3890,None),Some(key));
+        assert_eq!(press(9200,None),None);
+    }
+}
+
+#[test]
+fn graded_navigation(){
+    for key in [2,3,4,5,11,12,20,21] {
+        let mut g=Gesture::default();
+        assert_eq!(g.nav_input(0,Some(true),key),Some(key));
+        let mut last=u64::MAX;
+        for t in [500,1000,1800,2800]{
+            assert_eq!(g.nav_input(t,None,key),Some(key));
+            let gap=g.repeat_at.unwrap()-t;
+            assert!(gap<last && gap>=35);
+            last=gap;
+        }
+        assert_eq!(g.nav_input(2850,Some(false),key),None);
+        assert_eq!(g.nav_input(3200,None,key),None);
     }
 }
