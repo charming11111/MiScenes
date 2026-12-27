@@ -1,0 +1,16 @@
+name: Verify macOS video controls
+on:
+  push:
+    branches: [mac-video-check]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash macOS/build.sh arm64
+      - run: bash macOS/build.sh x86_64
