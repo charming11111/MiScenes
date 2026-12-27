@@ -44,7 +44,10 @@ struct MacFeed {
   func fetch(_ url:URL,_ limit:Int) async throws -> Data {
     let client = URLSession(configuration:.ephemeral)
     defer {client.invalidateAndCancel()}
-    let (stream,response) = try await client.bytes(from:url)
+    var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:25)
+    request.setValue("MiScenes/0.4.5",forHTTPHeaderField:"User-Agent")
+    if url.host=="api.github.com" {request.setValue("application/vnd.github.raw+json",forHTTPHeaderField:"Accept")}
+    let (stream,response) = try await client.bytes(for:request)
     guard let final=response.url,final.scheme=="https",
       (final==url || (url.host=="github.com" && final.host=="release-assets.githubusercontent.com")),(response as? HTTPURLResponse)?.statusCode == 200,response.expectedContentLength <= limit else {throw Failure.unavailable}
     var data = Data()
@@ -96,8 +99,13 @@ struct MacFeed {
     try verify(app,target)
     return app
   }
+  func manifest() async throws -> Data {
+    let api=URL(string:"https://api.github.com/repos/charming11111/MiScenes/contents/macOS/feed/"+Self.cpu+".json")!
+    do {return try await fetch(api,65536)}
+    catch {return try await fetch(base,65536)}
+  }
   func stage(_ root:URL) async throws -> (Release,URL,Bool) {
-    let r = try release(await fetch(base,65536))
+    let r = try release(await manifest())
     if let d=r.delta,d.from==build,d.size>0,d.size<r.size,allowed(d.url),
        let source=Bundle.main.executableURL,FileManager.default.isExecutableFile(atPath:"/usr/bin/bspatch"),
        let old=try? Data(contentsOf:source),Self.digest(old)==d.source {

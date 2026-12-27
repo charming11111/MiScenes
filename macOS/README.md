@@ -1,4 +1,4 @@
-# MiScenes for macOS 0.4.4 测试版
+# MiScenes for macOS 0.4.5 测试版
 
 适用于 macOS 13 以上。Intel 和 Apple Silicon 分别使用 x86_64 和 arm64 的独立包。解压后放入“应用程序”，只运行一份。采用临时签名，未公证。系统可能阻止运行，不要关闭系统安全保护。
 

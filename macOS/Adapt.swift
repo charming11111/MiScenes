@@ -4,6 +4,8 @@ func videoSite(_ url: URL) -> Bool {
   guard ["http","https"].contains(url.scheme?.lowercased()),let host = url.host?.lowercased() else { return false }
   let path = url.path
   func site(_ s:String) -> Bool { host == s || host.hasSuffix("." + s) }
+  if site("dm84.top") {return path.hasPrefix("/p/") && path.hasSuffix(".html")}
+  if site("hhplayer.com") {return true}
   if site("youtube.com") { return path == "/watch" || path.hasPrefix("/shorts/") }
   if site("bilibili.com") { return path.hasPrefix("/video/") || path.hasPrefix("/bangumi/play/") }
   if site("douyin.com") { return path == "/" || path.hasPrefix("/video/") || path.hasPrefix("/jingxuan") || path.hasPrefix("/recommend") }
@@ -55,8 +57,8 @@ func checks04() {
     precondition(scene(0,name)==expected)
     precondition(protectedStroke(name,36) == [7,8].contains(expected))
   }
-  for path in ["www.youtube.com/watch?v=x","www.bilibili.com/video/test","v.qq.com/x/cover/a","www.douyin.com/video/1","www.iqiyi.com/v_1"] { precondition(videoSite(URL(string:"https://"+path)!)) }
-  for path in ["youtube.com.example.org/watch","notbilibili.com/video/1","youtube.com/results"] { precondition(!videoSite(URL(string:"https://"+path)!)) }
+  for path in ["dm84.top/p/4342-1-173.html","www.youtube.com/watch?v=x","www.bilibili.com/video/test","v.qq.com/x/cover/a","www.douyin.com/video/1","www.iqiyi.com/v_1"] { precondition(videoSite(URL(string:"https://"+path)!)) }
+  for path in ["dm84.top/list-1.html","youtube.com.example.org/watch","notbilibili.com/video/1","youtube.com/results"] { precondition(!videoSite(URL(string:"https://"+path)!)) }
   precondition(canContinue(15,15,1,1) && !canContinue(15,16,1,1) && !canContinue(15,15,1,2))
   precondition(shiftPoint(.zero,2,CGRect(x:0,y:0,width:500,height:500)) == .zero)
   precondition(shiftPoint(.zero,3,CGRect(x:0,y:0,width:500,height:500)).x == 16)
