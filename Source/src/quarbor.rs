@@ -198,14 +198,55 @@ pub fn bindings(path:&std::path::Path)->Vec<String>{
         .filter(|s|supported(s)) else{return vec![]};
     let present=present_ids();
     let mut ids=vec![resolve(&first,&present)];
-    if path.with_file_name("fixed-remote.flag").exists(){return ids}
-    for id in present{
-        if !ids.iter().any(|v|same_remote(v,&id)){ids.push(id);}
+    if !path.with_file_name("fixed-remote.flag").exists(){
+        append_present(&mut ids,&present);
     }
     ids
 }
+// Slot numbers are permanent: queued key events and audio pipes refer to them.
+pub(super) fn append_present(ids:&mut Vec<String>,present:&[String]){
+    for id in present {
+        if !supported(id) || ids.iter().any(|v|same_remote(v,id)){continue}
+        if present.iter().filter(|v|same_remote(v,id)).count()==1 {
+            ids.push(id.clone());
+        }
+    }
+}
+pub(super) fn fallback(links:&[Link],active:usize,busy:bool)->Option<usize>{
+    if busy || links.get(active)?.ready(){return None}
+    links.iter().position(Link::ready)
+}
+#[test]
+fn hot_pair_both_orders(){
+    let old=format!("{}0123456789AB\\8&ABC&0&001F",DEVICES[0].prefix.unwrap());
+    let new=format!("{}1023456789AB\\8&ABC&1&001F",DEVICES[1].prefix.unwrap());
+    for (a,b) in [(&old,&new),(&new,&old)]{
+        let mut ids=vec![a.clone()];
+        let repaired=format!("{b}1");
+        append_present(&mut ids,&[b.clone(),repaired.clone(),"unknown".into()]);
+        assert_eq!(ids.len(),1);
+        append_present(&mut ids,&[b.clone()]);
+        append_present(&mut ids,&[repaired.clone(),a.clone()]);
+        assert_eq!(ids,vec![a.clone(),b.clone()]);
+        assert_eq!(resolve(b,&[repaired.clone()]),repaired);
+    }
+}
+#[test]
+fn failover_only_when_idle(){
+    let mut links=[Link::default(),Link::default()];
+    assert_eq!(fallback(&links,0,false),None);
+    links[1].status(1);
+    assert_eq!(fallback(&links,0,true),None);
+    assert_eq!(fallback(&links,0,false),Some(1));
+    links[0].status(1);
+    assert_eq!(fallback(&links,1,false),None);
+    links[1].status(2);
+    assert_eq!(fallback(&links,1,false),Some(0));
+    links[0].status(0);
+    assert_eq!(fallback(&links,1,false),None);
+}
 pub(super) fn current_id(id:&str)->String{resolve(id,&present_ids())}
-fn present_ids()->Vec<String>{
+pub(super) fn present_ids()->Vec<String>{
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
     let mut ids=Vec::new();
     let filter:Vec<u16>="BTHLEDEVICE\0".encode_utf16().collect();

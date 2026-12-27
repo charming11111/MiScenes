@@ -561,11 +561,12 @@ partial class MiVoice {
         if(!edit.Current.HasKeyboardFocus){edit.SetFocus();Thread.Sleep(45);}
         if(!SameField(h,id))return 16;
         var before=DraftText(edit);
-        int result=FieldVoice(h,!remote);
+        if(before==null){SearchReport("codex windows unreadable editor");return 16;}
+        int result=FieldVoice(h,!remote,()=>DraftText(edit),before);
         if(result!=59&&result!=14)return result;
-        if(before==null||!SameField(h,id)||Conversation(root)!=conversation)return 55;
+        if(!SameField(h,id)||Conversation(root)!=conversation){SearchReport("codex windows target changed");return 2;}
         var after=DraftText(edit);
-        if(String.IsNullOrWhiteSpace(after)||after==before)return 55;
+        if(String.IsNullOrWhiteSpace(after)||after==before){SearchReport("codex windows draft lost");return 55;}
         System.IO.File.WriteAllLines(VoicePath(h),new[]{conversation,id});
         return panel?10:0;
     }
@@ -900,7 +901,9 @@ partial class MiVoice {
         if(args.Length==1&&args[0]=="--recover"){int rc=CaptureLease.Guard(0);AudioBridge.CheckCable();return rc;}
         if(args.Length==1&&(args[0]=="--bridge-test"||args[0]=="--guard-test"))
             using(var test=new AudioBridge(released))return test.Test(args[0]=="--guard-test");
-        if(args.Length==1&&args[0]=="--test")return RetryChecks()&&CloseChecks()&&TitleControl("conversation-header-control text-conversation-title")&&!TitleControl("conversation-header-control")&&!TitleControl("absolute inset-0 cursor-interaction")&&Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)&&Submit("下一步",true)&&Submit("Next",true)&&!Submit("下一步",false)&&!Submit("Next",false)?0:1;
+        if(args.Length==1&&args[0]=="--test")return !DraftReady("a","a",2000,0)&&!DraftReady(""," ",2000,0)
+            &&!DraftReady("","b",1400,1300)&&DraftReady("","b",2000,1300)
+            &&!DraftReady("","b",900,0)&&RetryChecks()&&CloseChecks()&&TitleControl("conversation-header-control text-conversation-title")&&!TitleControl("conversation-header-control")&&!TitleControl("absolute inset-0 cursor-interaction")&&Neighbor(5,15)==5&&Neighbor(15,5)==4&&Neighbor(0,7)==0&&Neighbor(7,0)==-1&&More("显示更多")&&More("收起")&&More("展开显示")&&!More("删除对话")&&Match("听写",false)&&Match("停止听写",true)&&!Match("发送",false)&&!Match("停止",true)&&!Match("发送",true)&&Submit("引导",false)&&!Submit("引导",true)&&!Submit("停止",false)&&!Submit("跳过",true)&&Submit("发送",true)&&Submit("下一步",true)&&Submit("Next",true)&&!Submit("下一步",false)&&!Submit("Next",false)?0:1;
         try{
             if(args.Length==1&&args[0]=="--test-playback"){
                 var q=new QuietPlayback();int old=q.Muted();float level=q.Level();

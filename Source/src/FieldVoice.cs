@@ -230,7 +230,10 @@ partial class MiVoice {
         }
         SearchReport("qq search focus timeout");return false;
     }
-    static int FieldVoice(IntPtr h,bool pc){
+    static bool DraftReady(string initial,string last,long elapsed,long changed){
+        return !String.IsNullOrWhiteSpace(last) && last!=initial && elapsed>=1050 && elapsed-changed>=550;
+    }
+    static int FieldVoice(IntPtr h,bool pc,Func<string> readDraft=null,string original=null){
         bool qq=Environment.GetEnvironmentVariable("MI_QQ_SEARCH")=="1";
         if(Environment.GetEnvironmentVariable("MI_OPEN_PROMPT")=="1"&&!OpenNav.FocusPrompt(h))return 16;
         if(qq&&!QQBar(h)){SearchReport("qq search unavailable");return 16;}
@@ -281,11 +284,15 @@ partial class MiVoice {
                     }
                     // Wait for the recognizer to commit the tail before dismissing the flyout.
                     var tail=Stopwatch.StartNew();
-                    string last=initial;
+                    string last=readDraft==null?initial:original;
                     long lastChange=0;
-                    while(tail.ElapsedMilliseconds<2250){
+                    while(tail.ElapsedMilliseconds<(readDraft==null?2250:5000)){
                         if(!SameField(h,id))return 2;
-                        if(submit&&value!=null){
+                        if(readDraft!=null){
+                            string now=readDraft();
+                            if(now!=last){last=now;lastChange=tail.ElapsedMilliseconds;}
+                            if(DraftReady(original,last,tail.ElapsedMilliseconds,lastChange))break;
+                        }else if(submit&&value!=null){
                             string now=value.Current.Value;
                             if(now!=last){last=now;lastChange=tail.ElapsedMilliseconds;}
                             if(!String.IsNullOrWhiteSpace(now)&&now!=initial &&
@@ -293,7 +300,11 @@ partial class MiVoice {
                         }else if(tail.ElapsedMilliseconds>=1050)break;
                         Thread.Sleep(70);
                     }
-                    if(submit&&value!=null)result=String.IsNullOrWhiteSpace(last)||last==initial?55:14;
+                    if(readDraft!=null){
+                        bool stable=DraftReady(original,last,tail.ElapsedMilliseconds,lastChange);
+                        SearchReport("codex windows stable="+stable+" tailMs="+tail.ElapsedMilliseconds);
+                        if(!stable)result=55;
+                    }else if(submit&&value!=null)result=String.IsNullOrWhiteSpace(last)||last==initial?55:14;
                 } finally {
                     // Close before restoring the input language. Never press Win+H a second time.
                     FieldEscape(h,id);

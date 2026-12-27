@@ -43,6 +43,7 @@ use windows_sys::Win32::{
 };
 const TRAY: u32 = WM_APP + 1;
 const CMD: u32 = WM_APP + 2;
+const REMOTE_SCAN: usize = 0x4D53;
 const PULSE: usize = 51;
 fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -427,6 +428,11 @@ struct App {
     tip: NOTIFYICONDATAW,
 }
 impl App {
+    fn remote_busy(&self,held_remote_key:bool)->bool{
+        held_remote_key||self.power_start.is_some()||!self.pressed.is_empty()||self.g.iter().any(|g|g.busy())
+                                ||self.author_busy||self.field.running||self.stream_pending.is_some()
+                                ||self.voice_pipe.is_some()||self.waiting_hold.is_some()||self.pending_send
+    }
     unsafe fn text(&self, id: i32, s: &str) {
         if id == 18 {
             view::status(self.h, s)
@@ -2650,11 +2656,11 @@ fn main() {
         view::chrome(h);
         let mut held_remote_key=false;
         let mut links=Vec::new();
-        for (slot,id) in app.remote_ids.iter().cloned().enumerate(){
+        let attach = |slot:usize,id:String| {
             let hwnd=h as usize;
             let link=quarbor::Link::default();
             let signal=link.epoch.clone();
-            links.push(link);
+
             let binding=id.clone();
             let channel=(slot as isize)<<2;
             std::thread::spawn(move || {
@@ -2663,6 +2669,20 @@ fn main() {
             std::thread::spawn(move || {
                 quarbor::listen(id,slot,signal,|k,d| PostMessageW(hwnd as _,REMOTE,k,channel+d)!=0)
             });
+            link
+        };
+        for (slot,id) in app.remote_ids.iter().cloned().enumerate(){
+            links.push(attach(slot,id));
+        }
+        let (scan_tx,scan_rx)=std::sync::mpsc::sync_channel(1);
+        if use_q && !app.remote_ids.is_empty() && !remote.with_file_name("fixed-remote.flag").exists(){
+            std::thread::spawn(move || {
+                loop {
+                    if scan_tx.send(quarbor::present_ids()).is_err(){break}
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            });
+            SetTimer(h, REMOTE_SCAN, 1000, None);
         }
         let restart = WM_APP + 3;
         if Shell_NotifyIconW(NIM_ADD, &app.tip) == 0 {
@@ -2943,6 +2963,26 @@ fn main() {
                         view::update(&app);
                         continue;
                     }
+                    WM_TIMER if msg.wParam==REMOTE_SCAN => {
+                        if let Ok(present)=scan_rx.try_recv(){
+                            let start=app.remote_ids.len();
+                            quarbor::append_present(&mut app.remote_ids,&present);
+                            for slot in start..app.remote_ids.len(){
+                                links.push(attach(slot,app.remote_ids[slot].clone()));
+                            }
+                        }
+                        // Status-only handoff: never synthesize a button or submit a draft.
+                        if let Some(slot)=quarbor::fallback(&links,app.remote_slot,app.remote_busy(held_remote_key)){
+                            app.remote_slot=slot;
+                            app.low_warned=false;
+                            app.direct=true;
+                            app.reconnecting=false;
+                            app.battery_update();
+                            app.refresh();
+                            app.text(18,"已自动连接可用的小米遥控器");
+                            view::update(&app);
+                        }
+                    }
                     REMOTE if use_q => {
                         let slot=(msg.lParam as usize)>>2;
                         let event=msg.lParam&3;
@@ -2956,9 +2996,7 @@ fn main() {
                             if switched{continue}
                         }else{
                             if !quarbor::CODES.contains(&(msg.wParam as u16)){continue}
-                            let busy=switched && (held_remote_key||app.power_start.is_some()||!app.pressed.is_empty()||app.g.iter().any(|g|g.busy())
-                                ||app.author_busy||app.field.running||app.stream_pending.is_some()
-                                ||app.voice_pipe.is_some()||app.waiting_hold.is_some()||app.pending_send);
+                            let busy=switched && app.remote_busy(held_remote_key);
                             if !link.accept(!switched,event==1,busy){continue}
                             held_remote_key=event==1;
                             if switched {
