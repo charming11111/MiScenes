@@ -154,13 +154,13 @@ class Extra: NSObject {
       #else
         let arch = "Intel"
       #endif
-      card.text(arch + "  ·  本地测试版  ·  临时签名", 20, 57, 500, 14, .regular, .secondaryLabelColor)
+      card.text(arch + "  ·  测试版  ·  临时签名", 20, 57, 500, 14, .regular, .secondaryLabelColor)
       card.text("配置文件", 20, 114, 500, 16, .semibold)
       card.text("包含场景、快捷键、应用关联及面板布局，不包含录音。", 20, 147, 510, 13)
       b("导出配置", 17, 38, 263, 130, 2)
       b("导入配置", 18, 180, 263, 130)
       if cached != nil { b("撤销导入", 19, 322, 263, 130) }
-      if MacFeed.current != nil { b("检查更新", 27, 333, 373, 155, 2) }
+      b("检查更新", 27, 333, 373, 155, 2)
       b("使用说明", 90, 38, 373, 122)
       b("在访达中显示", 91, 171, 373, 144)
     }
