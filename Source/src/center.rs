@@ -66,6 +66,7 @@ pub fn site(title: &str) -> Option<(&'static str, usize)> {
     ) {
         return Some(("抖音", 0));
     }
+    if page.ends_with("-动漫巴士") && crate::smart::episode_page(page){return Some(("动漫巴士",4));}
     for &(name, k, aliases) in SITES {
         for &alias in aliases {
             if let Some(prefix) = page.strip_suffix(alias) {

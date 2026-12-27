@@ -15,6 +15,13 @@ pub const NAMES: [&str; 9] = [
 ];
 pub const MEDIA: usize = 3;
 // Prefer an explicit site suffix over a topic mentioned in the title.
+pub(crate) fn episode_page(page:&str)->bool{
+    let episode=page.rsplit_once('第').is_some_and(|(_,tail)|{
+        let n=tail.trim_start_matches(|c:char|c.is_ascii_digit());
+        n.len()<tail.len() && (n.starts_with('集')||n.starts_with('话'))
+    });
+    episode && ["在线观看","在线播放","正在播放","免费播放"].iter().any(|s|page.contains(s))
+}
 fn browser_site(title: &str, full: bool) -> Option<usize> {
     let title = title.trim();
     let page = [
@@ -28,6 +35,7 @@ fn browser_site(title: &str, full: bool) -> Option<usize> {
     .unwrap_or(title)
     .trim_end();
     let video = if full { 1 } else { 4 };
+
     if page.ends_with("shorts - youtube") {
         return Some(0);
     }
@@ -109,6 +117,7 @@ pub fn role(exe: &str, caption: &str, full: bool) -> Option<usize> {
                 " - 百度百科",
             ]) {
                 Some(2)
+            } else if episode_page(&t) {Some(if full{1}else{4})
             } else if has(&[".pdf", " - pdf ", ".epub", "微信读书", "weread.qq.com"]) {
                 Some(7)
             } else if has(&[
@@ -789,6 +798,10 @@ fn author_once() {
 #[test]
 fn explicit_site_suffix() {
     for (s, full, k) in [
+        ("《示例》第173集免费在线观看-国产动漫-动漫巴士 - Google Chrome",false,4),
+        ("示例 第12集在线播放 - 示例站 - Microsoft Edge",true,1),
+        ("第12集在线观看 - 百度搜索 - Google Chrome",false,2),
+        ("动漫巴士首页 - Google Chrome",false,2),
         ("抖音运营教程 - 哔哩哔哩", false, 4),
         ("抖音新闻_哔哩哔哩_bilibili - Google Chrome", true, 1),
         ("抖音 - YouTube - Microsoft Edge", false, 4),

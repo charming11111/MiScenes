@@ -549,6 +549,18 @@ partial class MiVoice {
         if(edit.TryGetCurrentPattern(ValuePattern.Pattern,out obj))return ((ValuePattern)obj).Current.Value;
         return null;
     }
+    static bool RepeatedDraft(string before,string after){
+        before=before??"";
+        if(!after.StartsWith(before,StringComparison.Ordinal))return false;
+        var part=after.Substring(Math.Max(before.Length,after.Length-2000));
+        var clean=new string(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(part,Char.IsLetterOrDigit)));
+        for(int i=0;i+36<=clean.Length;i++){
+            var phrase=clean.Substring(i,12);
+            int j=clean.IndexOf(phrase,i+12,StringComparison.Ordinal);
+            if(j>=0&&clean.IndexOf(phrase,j+12,StringComparison.Ordinal)>=0)return true;
+        }
+        return false;
+    }
     static int WindowsCodex(IntPtr h,bool remote){
         if(GetForegroundWindow()!=h)return 2;
         var root=A.FromHandle(h);
@@ -572,6 +584,7 @@ partial class MiVoice {
         if(finalEditor==null||RowId(finalEditor)!=id||finalEditor.Current.IsPassword)return 2;
         var after=DraftText(finalEditor);
         if(String.IsNullOrWhiteSpace(after)||after==before){SearchReport("codex windows draft lost");return 55;}
+        if(RepeatedDraft(before,after)){SearchReport("codex windows repeated draft; review required");return 57;}
         System.IO.File.WriteAllLines(VoicePath(h),new[]{conversation,id});
         return panel?10:0;
     }

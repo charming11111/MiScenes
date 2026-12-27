@@ -1,10 +1,10 @@
 ﻿[Setup]
 AppId=MiScenes.Xiaomi.2717.32B8
 AppName=MiScenes
-AppVersion=0.14 Beta 6
-AppVerName=MiScenes 0.14 Beta 6
+AppVersion=0.14 Beta 7
+AppVerName=MiScenes 0.14 Beta 7
 UninstallDisplayName=MiScenes
-VersionInfoVersion=0.14.0.6
+VersionInfoVersion=0.14.0.7
 DefaultDirName={localappdata}\Programs\MiScenes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -13,7 +13,7 @@ ArchitecturesAllowed=x64
 MinVersion=10.0.17763
 WizardStyle=modern
 OutputDir=..
-OutputBaseFilename=MiScenes-Setup-0.14-beta.6-x64
+OutputBaseFilename=MiScenes-Setup-0.14-beta.7-x64
 SetupIconFile=..\App\MiScenes-Fluent.ico
 UninstallDisplayIcon={app}\App\MiScenes.exe
 Compression=lzma2

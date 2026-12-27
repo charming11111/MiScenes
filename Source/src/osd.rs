@@ -135,7 +135,7 @@ impl Surface {
         let pad = if wave {
             110.
         } else if battery.is_some() {
-            105.
+            136.
         } else {
             64.
         };
@@ -173,28 +173,21 @@ impl Surface {
             DeleteObject(font);
             bounds.right as f32 / scale
         };
-        let measured = measure(title, font_size, 600);
+        let measured = measure(title, font_size, if wave { 600 } else { 500 });
         let subtitle = measure(detail, font_size - 2., 400);
         DeleteDC(metrics);
-        let logical =
-            (pad + measured.max(subtitle) + 4.).clamp(144., if large { 356. } else { 308. });
+        let logical = (pad + measured.max(subtitle) + 8.).max(144.);
         let width = px(logical).min((area.right - area.left - px(32.)).max(0));
         if width < px(pad + 20.) {
             return None;
         }
         let text_width = width - px(pad);
-        let multiline = !wave && px(measured) > text_width;
-        let rows = (px(measured) as f32 / text_width as f32)
-            .ceil()
-            .clamp(1., 4.);
         let height = px(if wave {
             if large {
                 56.
             } else {
                 46.
             }
-        } else if multiline {
-            18. + rows * (font_size + 6.)
         } else if large {
             52.
         } else {
@@ -260,7 +253,13 @@ impl Surface {
                 0,
                 0,
                 0,
-                if bold { 600 } else { 400 },
+                if bold {
+                    600
+                } else if !wave {
+                    500
+                } else {
+                    400
+                },
                 0,
                 0,
                 0,
@@ -308,17 +307,11 @@ impl Surface {
             font_size,
             px(46.),
             px(46.) + text_width,
-            if multiline {
-                px(8.)
-            } else if wave {
-                px(4.)
-            } else {
-                0
-            },
+            if wave { px(4.) } else { 0 },
             if wave { height / 2 + px(1.) } else { height },
-            true,
+            wave,
+            !wave,
             false,
-            multiline,
         );
         if wave {
             label(
@@ -392,18 +385,44 @@ impl Surface {
                 gradient(tone, 0xffffff, end),
                 edge * (0.16 + 1.28 * (t - 0.5).abs()),
             );
+            if let Some(n) = battery {
+                let bx = x - 2. * hw + 69. * scale;
+                let by = y - hh;
+                let hue = match n {
+                    0..=20 => 0xff8078,
+                    21..=79 => 0xffcb70,
+                    _ => 0x69f6d5,
+                };
+                let shape =
+                    |x: f32, w: f32, h: f32, r: f32| cover(x, by, w * scale, h * scale, r * scale);
+                let rim = shape(bx, 12., 6.6, 3.) - shape(bx, 10.7, 5.3, 1.8);
+                let tip = shape(bx - 14. * scale, 0.95, 2.7, 0.9);
+                let width = 9.2 * scale * n as f32 / 100.;
+                let fill = if n == 0 {
+                    0.
+                } else {
+                    cover(
+                        bx + 9.2 * scale - width,
+                        by,
+                        width,
+                        3.9 * scale,
+                        width.min(1.3 * scale),
+                    )
+                };
+                rgb = mix(rgb, hue, rim.max(tip).max(fill));
+            }
             let ink = if x < 40. * scale {
                 tone
             } else if wave && y > hh {
                 0xd4dfee
             } else if battery.is_some() && x > 2. * hw - 55. * scale {
-                if battery.unwrap_or(100) <= 20 {
-                    0xffb578
-                } else {
-                    tone
+                match battery.unwrap_or(100) {
+                    0..=20 => 0xff8078,
+                    21..=79 => 0xffcb70,
+                    _ => 0x69f6d5,
                 }
             } else {
-                0xffffff
+                0xf4f7ff
             };
             let a = outer * (opacity + (1. - opacity) * mask);
             *p = ((a * 255.).round() as u32) << 24 | mix(0, mix(rgb, ink, mask), a);
@@ -628,9 +647,17 @@ fn render_osd() {
                         None,
                         Some("场景 · 视频全屏"),
                         Some("正在听写"),
+                        Some("未收到完整音频 · 请重新按住话筒"),
                         Some("请先聚焦可编辑文本框，并松开快捷键"),
                     ] {
                         let s = unsafe { Surface::new(true, text, dpi, area) }.unwrap();
+                        if s.wave.is_none() {
+                            assert_eq!(
+                                s.size.cy,
+                                ((if large { 52.0 } else { 40.0 }) * dpi as f32 / 96.).round()
+                                    as i32
+                            );
+                        }
                         assert!(s.pos.x >= area.left && s.pos.x + s.size.cx <= area.right);
                         assert!(s.pos.y >= area.top && s.pos.y + s.size.cy <= area.bottom);
                         assert_eq!(

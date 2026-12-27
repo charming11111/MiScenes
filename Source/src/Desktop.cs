@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.IO;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using System.Windows.Automation;
 using System.Diagnostics;
@@ -85,6 +86,48 @@ internal partial class FlowWindow {
         else return 89;
         return 0;
     }
+    static GraphicsPath DeskRound(float x,float y,float w,float h,float r){
+        var path=new GraphicsPath();float d=r*2;
+        path.AddArc(x,y,d,d,180,90);path.AddArc(x+w-d,y,d,d,270,90);
+        path.AddArc(x+w-d,y+h-d,d,d,0,90);path.AddArc(x,y+h-d,d,d,90,90);
+        path.CloseFigure();return path;
+    }
+    static void PaintDesk(Graphics g,float zoom,string title,string mode,string[] labels,int[] codes,Icon[] icons,int sel,bool grid){
+        g.ScaleTransform(zoom,zoom);g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        var cyan=Color.FromArgb(139,222,255);var snow=Color.FromArgb(242,248,255);
+        using(var bg=new LinearGradientBrush(new Rectangle(0,0,564,360),Color.FromArgb(25,47,65),Color.FromArgb(35,29,57),15f))
+        using(var edge=new LinearGradientBrush(new Rectangle(0,0,564,360),cyan,Color.FromArgb(179,148,247),0f))
+        using(var outline=new Pen(edge,1))
+        using(var shell=DeskRound(1,1,562,358,23))
+        using(var head=new Font("Microsoft YaHei UI",18,FontStyle.Bold,GraphicsUnit.Pixel))
+        using(var body=new Font("Microsoft YaHei UI",15,FontStyle.Regular,GraphicsUnit.Pixel))
+        using(var small=new Font("Microsoft YaHei UI",13,FontStyle.Regular,GraphicsUnit.Pixel))
+        using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter}){
+            bg.InterpolationColors=new ColorBlend{Colors=new[]{Color.FromArgb(28,53,73),Color.FromArgb(14,20,34),Color.FromArgb(40,33,65)},Positions=new[]{0f,.53f,1f}};
+            g.FillRectangle(bg,0,0,564,360);g.DrawPath(outline,shell);
+            Action<string,Font,Color,RectangleF> text=(str,font,color,box)=>{using(var b=new SolidBrush(color))g.DrawString(str,font,b,box,fmt);};
+            using(var bar=new Pen(cyan,3){StartCap=LineCap.Round,EndCap=LineCap.Round})
+                for(int j=0;j<5;j++){int h=new[]{3,7,10,5,2}[j];g.DrawLine(bar,27+5*j,31-h,27+5*j,31+h);}
+            fmt.Alignment=StringAlignment.Near;text(title,head,snow,new RectangleF(60,10,300,42));
+            fmt.Alignment=StringAlignment.Far;text(mode,small,cyan,new RectangleF(365,10,172,42));
+            fmt.Alignment=StringAlignment.Center;
+            for(int i=0;i<labels.Length;i++){
+                int x=20+i%3*178,y=61+i/3*86;bool active=i==sel;
+                using(var tile=DeskRound(x,y,168,76,14))
+                using(var fill=new LinearGradientBrush(new Rectangle(x,y,168,76),active?Color.FromArgb(42,103,135):Color.FromArgb(18,Color.White),active?Color.FromArgb(55,65,122):Color.FromArgb(8,Color.White),25f))
+                using(var stroke=new Pen(active?cyan:Color.FromArgb(25,Color.White),active?1.6f:1f)){
+                    g.FillPath(fill,tile);g.DrawPath(stroke,tile);
+                }
+                int code=codes[i];
+                if(grid&&code>=80&&code<=88&&icons!=null&&icons[code-80]!=null)
+                    g.DrawIcon(icons[code-80],new Rectangle(x+72,y+10,24,24));
+                else text((i+1).ToString("00"),small,active?cyan:Color.FromArgb(161,182,212),new RectangleF(x,y+9,168,24));
+                text(labels[i],body,active?Color.White:Color.FromArgb(220,229,243),new RectangleF(x+7,y+32,154,33));
+            }
+            text(grid?"短按方向键选择    长按翻页    OK 确认    返回退出":"方向键选择    OK 确认    返回退出",small,Color.FromArgb(179,197,222),new RectangleF(0,313,564,40));
+        }
+    }
     static int Desktop(IntPtr h,string[] labels,int mask=1,bool grid=false){
         int result=0,sel=grid?4:0,page=1,pending=-1;var held=new Stopwatch();bool nav=false,commands=false;
         var apps=LaunchItems();
@@ -104,20 +147,17 @@ internal partial class FlowWindow {
         using(var win=new Overlay())
         using(var timer=new Timer{Interval=35}){
             var blue=Color.FromArgb(64,110,255);var light=Color.FromArgb(49,56,76);
-            win.Bounds=new Rectangle(area.Left+(area.Width-540)/2,area.Top+(area.Height-302)/2,540,302);
+            win.AutoScaleMode=AutoScaleMode.None;
+            float zoom;using(var g=win.CreateGraphics())zoom=Math.Min(g.DpiX/96f,Math.Min(area.Width/564f,area.Height/360f));
+            int width=(int)(564*zoom),height=(int)(360*zoom);
+            win.Bounds=new Rectangle(area.Left+(area.Width-width)/2,area.Top+(area.Height-height)/2,width,height);
+            using(var shape=DeskRound(0,0,width,height,24*zoom))win.Region=new Region(shape);
+            win.Opacity=.97;
             win.Paint+=(s,e)=>{
                 if(nav){using(var pen=new Pen(blue,4))e.Graphics.DrawRectangle(pen,2,2,win.Width-5,win.Height-5);return;}
-                var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
-                TextRenderer.DrawText(e.Graphics,grid?((commands?"常用指令 · 插入草稿":page==0?"自定义":page==1?"常用与模式":page==2?"应用启动":page==4?"影音控制":browser?"浏览器":"系统工具")+"    "+new[]{"← 左页","中心","右页 →","↑ 上页","↓ 下页"}[page]+"    ·    "+Environment.GetEnvironmentVariable("MI_DESK_MODE")):"快捷操作",win.Font,new Rectangle(0,5,540,40),Color.White,flags);
-                for(int i=0;i<labels.Length;i++){
-                    var r=new Rectangle(18+(i%3)*170,50+(i/3)*70,162,62);
-                    using(var brush=new SolidBrush(i==sel?blue:light))e.Graphics.FillRectangle(brush,r);
-                    if(grid&&codes[i]>=80&&codes[i]<=88&&icons!=null&&icons[codes[i]-80]!=null){
-                        e.Graphics.DrawIcon(icons[codes[i]-80],new Rectangle(r.Left+10,r.Top+17,28,28));r.X+=40;r.Width-=45;
-                    }
-                    TextRenderer.DrawText(e.Graphics,labels[i],win.Font,r,Color.White,flags);
-                }
-                TextRenderer.DrawText(e.Graphics,grid?"长按方向翻页    短按选格    OK 确认    返回退出":"方向键选择     OK 确认     返回退出",win.Font,new Rectangle(0,257,540,37),Color.LightSteelBlue,flags);
+                string title=commands?"常用指令 · 插入草稿":page==0?"自定义":page==1?"常用与模式":page==2?"应用启动":page==4?"影音控制":browser?"浏览器":"系统工具";
+                string mode=new[]{"← 左页","中心页","右页 →","↑ 上页","↓ 下页"}[page]+"    "+Environment.GetEnvironmentVariable("MI_DESK_MODE");
+                PaintDesk(e.Graphics,zoom,grid?title:"快捷操作",grid?mode:"",labels,codes,icons,sel,grid);
             };
             Action<int> turn=nextPage=>{
                 page=nextPage;pending=-1;sel=4;
@@ -189,7 +229,7 @@ internal partial class FlowWindow {
                     if(k>=0&&k<4){int next=sel+(k==0?-3:k==1?3:k==2?-1:1);if(next>=0&&next<labels.Length&&(k<2||next/3==sel/3))sel=next;win.Invalidate();}
                     if(k!=4)return;
                     if(!grid&&(mask&(1<<sel))==0){result=sel;win.Close();return;}
-                    nav=true;win.BackColor=Color.Magenta;win.TransparencyKey=Color.Magenta;k=-1;win.Bounds=new Rectangle(-30000,-30000,12,12);
+                    nav=true;win.Region=null;win.Opacity=1;win.BackColor=Color.Magenta;win.TransparencyKey=Color.Magenta;k=-1;win.Bounds=new Rectangle(-30000,-30000,12,12);
                 }
                 if(k<0&&selected!=null&&refresh.ElapsedMilliseconds<360)return;
                 try{
